@@ -8,6 +8,7 @@ import UpdateBaseFeeView from '../server-config/subscriptions/update-base-fee-vi
 import ConfigurationHistoryView from './configuration-history-view'
 import ConfigurationLogsView from './server-logs-view'
 import NotificationSettingsView from './notification-settings-view'
+import DataFetchView from './data-fetch-view'
 import GatewaysView from '../gateway/gateways-view'
 
 export default function SettingsSectionView({configuration}) {
@@ -38,6 +39,8 @@ export default function SettingsSectionView({configuration}) {
             return <ConfigurationHistoryView/>
         case 'logs':
             return <ConfigurationLogsView/>
+        case 'fetch':
+            return <DataFetchView/>
         case 'notification':
             return <NotificationSettingsView/>
         case 'gateways':
