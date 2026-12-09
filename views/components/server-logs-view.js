@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react'
 import {getLogFile, getServerLogs} from '../../api/interface'
 import ConfigLayout from '../server-config/config-layout'
+import {getCutNotice} from './log-download.mjs'
 import './server-logs-view.scss'
 
 export default function ServerLogsView() {
@@ -52,6 +53,10 @@ function downloadLogFile(e) {
             tempLink.click()
             document.body.removeChild(tempLink)
             window.URL.revokeObjectURL(downloadUrl)
+
+            const cutNotice = getCutNotice(link, data)
+            if (cutNotice)
+                notify({type: 'warning', message: cutNotice})
         })
         .catch(error => notify({type: 'error', message: error?.message || 'Failed to download logs'}))
 }

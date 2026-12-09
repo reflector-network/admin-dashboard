@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react'
 import {Dropdown, withErrorBoundary} from '@stellar-expert/ui-framework'
 import {getLogFile, getNodePublicKeys, getServerLogs} from '../../api/interface'
+import {getCutNotice} from '../components/log-download.mjs'
 
 export default function LogsView() {
     const [availableNodes, setAvailableNodes] = useState()
@@ -92,6 +93,10 @@ function downloadFile(e) {
             tempLink.click()
             document.body.removeChild(tempLink)
             window.URL.revokeObjectURL(downloadUrl)
+
+            const cutNotice = getCutNotice(link, data)
+            if (cutNotice)
+                notify({type: 'warning', message: cutNotice})
         })
         .catch(error => notify({type: 'error', message: error?.message || 'Failed to download logs'}))
 }
