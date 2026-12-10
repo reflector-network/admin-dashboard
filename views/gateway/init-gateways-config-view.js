@@ -40,7 +40,8 @@ export default function InitGatewaysConfigView({forceSetup = false}) {
 
     return <div>
         <h3>Initial gateways configuration</h3>
-        <GatewayListView gateways={gateways} challenge={challenge} updateGateways={setGateways} alwaysReveal loadConfig={loadConfig}/>
+        <GatewayListView gateways={gateways} challenge={challenge} updateGateways={setGateways} alwaysReveal loadConfig={loadConfig}
+                         firstSetup/>
         {gateways.length >= 1 && <div className="space">
             <hr className="flare"/>
             <a href="#" className="icon-download-circle" download="gateways.json" onClick={initiateDownload}>Download</a> or{' '}

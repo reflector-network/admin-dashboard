@@ -1,15 +1,17 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createGatewayValidation} from './gateway-validation.mjs'
+import {createGatewayValidation, checkGatewayToAdd, decideGatewayToAdd, describeReplacement, listWithGateway, unknownNodeRefusal} from './gateway-validation.mjs'
 
 /**
- * @param {Object<string, {status: string, error: string}>} answers - what the orchestrator reports per gateway
- * @return {{validate: function, posted: string[][]}} a validation with its own cache, and the url lists it sent
+ * @param {Object<string, {status: string, error: string}>|Error} answers - what the orchestrator reports per gateway,
+ * or how it fails
+ * @return {{validate: function, posted: {urls: string[], keys: object, adding: boolean}[]}} a validation with its own
+ * cache, and what it sent
  */
 function setup(answers) {
     const posted = []
-    const post = async (urls, validationKey) => {
-        posted.push([...urls, `key=${validationKey}`])
+    const post = async (urls, keys, adding) => {
+        posted.push({urls: [...urls], keys, adding})
         if (answers instanceof Error)
             throw answers
         return Object.fromEntries(urls.map(url => [url, answers[url]]))
@@ -19,41 +21,181 @@ function setup(answers) {
 
 const a = 'http://203.0.114.1:8080'
 const b = 'http://203.0.114.2:8080'
+const keys = {validationKey: 'k1', signingKey: 'k2'}
+const outdatedError = 'Gateway runs 1.0.7; 1.1.0 or later is needed. Create it again with the current script of the admin dashboard'
 
-test('a gateway that validated as healthy is not probed again, so its key is not sent again', async () => {
+test('a gateway that validated as healthy is not probed again, so its keys are not sent again', async () => {
     const {validate, posted} = setup({[a]: {status: 'healthy', version: '1.1.0'}, [b]: {status: 'unreachable', error: 'Gateway request timed out'}})
-    assert.deepEqual(await validate([a, b], 'k'), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
-    assert.deepEqual(await validate([a, b], 'k'), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
-    assert.deepEqual(posted, [[a, b, 'key=k'], [b, 'key=k']])
+    assert.deepEqual(await validate([a, b], keys), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
+    assert.deepEqual(await validate([a, b], keys), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
+    //the list is checked as it is, not as gateways about to be added
+    assert.deepEqual(posted, [{urls: [a, b], keys, adding: false}, {urls: [b], keys, adding: false}])
 })
 
 test('when every gateway is known to be healthy, nothing is sent at all', async () => {
     const {validate, posted} = setup({[a]: {status: 'healthy'}})
-    await validate([a], 'k')
-    assert.deepEqual(await validate([a], 'k'), {[a]: 'healthy'})
+    await validate([a], keys)
+    assert.deepEqual(await validate([a], keys), {[a]: 'healthy'})
     assert.equal(posted.length, 1)
 })
 
 test('any other status is shown with its reason and is checked again next time', async () => {
-    const {validate, posted} = setup({[a]: {status: 'outdated', version: '1.0.7', error: 'Gateway runs 1.0.7; 1.1.0 or later is needed'}})
-    assert.deepEqual(await validate([a], 'k'), {[a]: 'outdated (Gateway runs 1.0.7; 1.1.0 or later is needed)'})
-    await validate([a], 'k')
+    const {validate, posted} = setup({[a]: {status: 'outdated', version: '1.0.7', error: outdatedError}})
+    assert.deepEqual(await validate([a], keys), {[a]: `outdated (${outdatedError})`})
+    await validate([a], keys)
     assert.equal(posted.length, 2)
 })
 
-test('a gateway is validated again under a new key', async () => {
+test('a healthy gateway is remembered for the same two keys only', async () => {
     const {validate, posted} = setup({[a]: {status: 'healthy'}})
-    await validate([a], 'old')
-    await validate([a], 'new')
-    assert.deepEqual(posted, [[a, 'key=old'], [a, 'key=new']])
+    await validate([a], keys)
+    await validate([a], {validationKey: 'k1', signingKey: 'k2'})
+    //a changed signingKey probes again, and so does a changed validationKey
+    await validate([a], {validationKey: 'k1', signingKey: 'k3'})
+    await validate([a], {validationKey: 'k0', signingKey: 'k3'})
+    assert.deepEqual(posted.map(call => call.keys), [keys, {validationKey: 'k1', signingKey: 'k3'}, {validationKey: 'k0', signingKey: 'k3'}])
 })
 
 test('a failed request reports its reason for every gateway it was for, and remembers nothing', async () => {
     const {validate, posted} = setup(new Error('urls[0] must use http or https'))
-    assert.deepEqual(await validate([a, b], 'k'), {
+    assert.deepEqual(await validate([a, b], keys), {
         [a]: 'unknown (urls[0] must use http or https)',
         [b]: 'unknown (urls[0] must use http or https)'
     })
-    await validate([a], 'k')
+    await validate([a], keys)
     assert.equal(posted.length, 2)
+})
+
+/**
+ * @param {{status: string, error: string}|Error} answer - what the orchestrator reports for the gateway, or how it fails
+ * @return {function} the orchestrator call
+ */
+function orchestrator(answer) {
+    return async () => {
+        if (answer instanceof Error)
+            throw answer
+        return answer === undefined ? {} : {[a]: answer}
+    }
+}
+
+test('both keys go to the orchestrator, and adding is flagged', async () => {
+    const calls = []
+    const post = async (urls, keys, adding) => {
+        calls.push({urls, keys, adding})
+        return {[urls[0]]: {status: 'healthy'}}
+    }
+    const keys = {validationKey: 'k1', signingKey: 'k2'}
+    assert.equal(await checkGatewayToAdd(post, 'http://203.0.114.7:8080', keys), null)
+    assert.deepEqual(calls, [{urls: ['http://203.0.114.7:8080'], keys, adding: true}])
+})
+
+test('a gateway that is not healthy is not added, and the reason is the orchestrator\'s', async () => {
+    const refused = 'Gateway did not take a signed request: it is older than 1.1.0, the key is wrong, or its clock is more than 2 minutes off'
+    assert.equal(await checkGatewayToAdd(orchestrator({status: 'unreachable', error: refused}), a, keys), refused)
+    assert.equal(await checkGatewayToAdd(orchestrator({status: 'outdated', version: '1.0.7', error: outdatedError}), a, keys), outdatedError)
+    assert.equal(await checkGatewayToAdd(orchestrator({status: 'alive'}), a, keys), 'The gateway is alive, not healthy')
+    //healthy with an error is not healthy
+    assert.equal(await checkGatewayToAdd(orchestrator({status: 'healthy', error: 'Clock is off'}), a, keys), 'Clock is off')
+})
+
+test('a gateway is not added when the check itself fails or reports nothing for it', async () => {
+    assert.equal(await checkGatewayToAdd(orchestrator(new Error('urls[0] must use http or https')), a, keys),
+        'urls[0] must use http or https')
+    assert.equal(await checkGatewayToAdd(orchestrator(undefined), a, keys), 'The gateway is not validated, not healthy')
+    assert.equal(await checkGatewayToAdd(orchestrator(new Error('')), a, keys), 'validation request failed')
+})
+
+test('the orchestrator\'s refusal for an old node is shown as it is', async () => {
+    const post = async () => {
+        throw new Error('Update the node to 0.14.0 or later before adding a gateway: a new gateway takes signed requests only, and the node reports 0.13.2')
+    }
+    assert.match(await checkGatewayToAdd(post, 'http://203.0.114.7:8080', {validationKey: 'k1', signingKey: 'k2'}), /^Update the node to 0\.14\.0/)
+})
+
+const withoutCheck = `The orchestrator does not know this node yet, so it could not check the gateway. Add ${a} without the check?`
+//the orchestrator's answers as the dashboard receives them: readApiResponse rejects with the text of the answer
+const oldNode = 'Bad request. Update the node to 0.14.0 or later before adding a gateway: a new gateway takes signed requests only, and the node reports 0.13.2'
+
+test('the refusal of a key the orchestrator does not know is its 401 text, whole', () => {
+    assert.equal(unknownNodeRefusal, 'Unauthorized. Pubkey is not registered')
+})
+
+test('a healthy gateway is added after the usual question, in the first setup and on the gateway page', async () => {
+    const healthy = orchestrator({status: 'healthy', version: '1.1.0'})
+    assert.deepEqual(await decideGatewayToAdd(healthy, a, keys), {question: `Add ${a} to the gateway list?`})
+    assert.deepEqual(await decideGatewayToAdd(healthy, a, keys, true), {question: `Add ${a} to the gateway list?`})
+})
+
+test('in the first setup, a gateway the orchestrator could not check because it does not know the node may be added without the check', async () => {
+    assert.deepEqual(await decideGatewayToAdd(orchestrator(new Error(unknownNodeRefusal)), a, keys, true), {question: withoutCheck})
+})
+
+test('on the gateway page, a check that could not be made blocks', async () => {
+    assert.deepEqual(await decideGatewayToAdd(orchestrator(new Error(unknownNodeRefusal)), a, keys), {refusal: unknownNodeRefusal})
+    assert.deepEqual(await decideGatewayToAdd(orchestrator(new Error(unknownNodeRefusal)), a, keys, false), {refusal: unknownNodeRefusal})
+})
+
+test('in the first setup every other outcome blocks as on the gateway page', async () => {
+    const refused = 'Gateway did not take a signed request: it is older than 1.1.0, the key is wrong, or its clock is more than 2 minutes off'
+    const blocked = [
+        //the node is older than 0.14.0
+        [new Error(oldNode), oldNode],
+        //the gateway is not healthy
+        [{status: 'unreachable', error: refused}, refused],
+        [{status: 'outdated', version: '1.0.7', error: outdatedError}, outdatedError],
+        //the request did not reach the orchestrator
+        [new TypeError('Failed to fetch'), 'Failed to fetch'],
+        //another refusal of the key
+        [new Error('Unauthorized. Invalid nonce'), 'Unauthorized. Invalid nonce'],
+        [new Error(`Bad request. ${unknownNodeRefusal}`), `Bad request. ${unknownNodeRefusal}`],
+        //a gateway's own reason is never taken for the refusal of the request, whatever it reads
+        [{status: 'unreachable', error: unknownNodeRefusal}, unknownNodeRefusal]
+    ]
+    for (const [answer, refusal] of blocked)
+        assert.deepEqual(await decideGatewayToAdd(orchestrator(answer), a, keys, true), {refusal}, refusal)
+})
+
+const x = 'http://203.0.114.24:8080'
+const y = 'http://203.0.114.25:8080'
+const added = {question: `Add ${y} to the gateway list?`}
+
+test('a checked gateway joins the list as it is when the operator confirms, not as it was at the click', () => {
+    //X was checked and saved while Y waited: Y joins the list that holds X
+    assert.deepEqual(listWithGateway([a, x], y, added), [a, x, y])
+    //B was removed while X was checked: the list saved is the one without B
+    const atClick = [a, b]
+    const now = [a]
+    assert.deepEqual(listWithGateway(now, x, added), [a, x])
+    assert.equal(listWithGateway(now, x, added).includes(atClick[1]), false)
+    //the first setup: a gateway the orchestrator did not know the node for joins the same way
+    assert.deepEqual(listWithGateway([], x, {question: withoutCheck}), [x])
+})
+
+test('the list it is given is not changed', () => {
+    const now = [a]
+    listWithGateway(now, x, added)
+    assert.deepEqual(now, [a])
+})
+
+test('nothing is saved for a refused gateway, or for one the list already holds', () => {
+    assert.equal(listWithGateway([a], x, {refusal: 'Gateway runs 1.0.7'}), null)
+    assert.equal(listWithGateway([a, x], x, added), null)
+    assert.equal(listWithGateway([a], x, undefined), null)
+    assert.equal(listWithGateway([a], x, {}), null)
+})
+
+test('an outdated gateway is shown with the way to replace it, or with the node update that comes first', () => {
+    const outdated = `outdated (${outdatedError})`
+    assert.equal(describeReplacement(outdated, 'offered'),
+        'To replace it, remove the old container on its server and run the docker run line of the script under "Add gateway". The address stays in the list.')
+    assert.equal(describeReplacement(outdated, 'tooOld'), 'Update the node to 0.14.0 or later, then replace this gateway.')
+    assert.equal(describeReplacement('outdated', 'offered').startsWith('To replace it'), true)
+    for (const status of ['healthy', 'unreachable (Gateway request timed out)', 'unknown (outdated)', '', undefined, null])
+        assert.equal(describeReplacement(status, 'offered'), null, String(status))
+})
+
+test('while the node\'s version is not known an outdated gateway gets no advice to replace it', () => {
+    //the replacement runs the script of a new gateway, which a node below 0.14.0 cannot use
+    assert.equal(describeReplacement(`outdated (${outdatedError})`, 'waiting'), null)
+    assert.equal(describeReplacement('outdated', 'waiting'), null)
 })
