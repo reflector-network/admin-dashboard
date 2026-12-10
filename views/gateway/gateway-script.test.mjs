@@ -1,0 +1,57 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {formatCloudInit, gatewayImage} from './gateway-script.mjs'
+
+const key = 'c2lnbmF0dXJlK29mL3RoZStjaGFsbGVuZ2U9PQ=='
+const base = {keys: [key], port: '8080'}
+const lines = script => script.split('\n').map(line => line.trim())
+
+test('the script names a gateway version, so what a new gateway runs does not depend on the day it is created', () => {
+    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.1.0')
+    const script = formatCloudInit(base)
+    assert.ok(script.startsWith('#cloud-config\n'))
+    assert.ok(script.trimEnd().endsWith(` -e GATEWAY_VALIDATION_KEY=${key} ${gatewayImage}`))
+    assert.doesNotMatch(script, /:latest/)
+})
+
+test('the published port is open to any address, as it was: a node can move, and its gateways are not set up again', () => {
+    const commands = lines(formatCloudInit({...base, port: '8443'}).split('runcmd:\n')[1]).filter(Boolean)
+    assert.equal(commands.length, 3)
+    assert.equal(commands[0], '- ufw allow 8443/tcp')
+    assert.equal(commands[1], '- ufw --force enable')
+    assert.ok(commands[2].startsWith('- docker run -d -p 8443:8080 '), commands[2])
+    //nothing in the script names an address
+    assert.doesNotMatch(formatCloudInit(base), /\d+\.\d+\.\d+\.\d+|DOCKER-USER|iptables/)
+})
+
+test('the container restarts by itself, keeps bounded logs and runs with no privileges it does not need', () => {
+    const run = lines(formatCloudInit(base)).find(line => line.includes(' docker run -d '))
+    for (const option of ['--restart=unless-stopped', '--log-opt max-size=10m', '--log-opt max-file=5', '--read-only',
+        '--cap-drop=ALL', '--security-opt=no-new-privileges', '--name gateway', '-d'])
+        assert.ok(run.includes(` ${option} `), option)
+})
+
+test('two keys are passed together while a key is being changed', () => {
+    const script = formatCloudInit({...base, keys: ['bmV3LWtleQ==', key]})
+    assert.match(script, / -e GATEWAY_VALIDATION_KEY=bmV3LWtleQ==,c2lnbmF0dXJlK29mL3RoZStjaGFsbGVuZ2U9PQ== /)
+})
+
+test('the script has no signature setting: a new gateway takes signed requests only', () => {
+    const script = formatCloudInit({keys: ['a2V5'], port: '8080', requireSignature: true})
+    assert.ok(script.includes('-e GATEWAY_VALIDATION_KEY=a2V5 reflectornet/reflector-gateway:v1.1.0'))
+    assert.equal(script.includes('GATEWAY_REQUIRE_SIGNATURE'), false)
+})
+
+test('there is no script until the port and the key are usable', () => {
+    assert.equal(formatCloudInit({...base, port: ''}), null)
+    assert.equal(formatCloudInit({...base, port: '70000'}), null)
+    assert.equal(formatCloudInit({...base, keys: []}), null)
+    assert.equal(formatCloudInit({...base, keys: ['']}), null)
+})
+
+test('nothing that could add a command gets into the script', () => {
+    assert.equal(formatCloudInit({...base, port: '8080; reboot'}), null)
+    assert.equal(formatCloudInit({...base, port: '8080/tcp && id'}), null)
+    assert.equal(formatCloudInit({...base, keys: ['key -e X=1 --privileged']}), null)
+    assert.equal(formatCloudInit({...base, keys: ['a$(id)']}), null)
+})

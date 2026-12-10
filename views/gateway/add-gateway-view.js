@@ -1,5 +1,6 @@
 import React, {useCallback, useState} from 'react'
-import {Button, CodeBlock, CopyToClipboard} from '@stellar-expert/ui-framework'
+import {Button} from '@stellar-expert/ui-framework'
+import GatewayScriptView from './gateway-script-view'
 
 export default function AddGatewayView({validationKey, gateways, onAdd, onCancel}) {
     const [ip, setIp] = useState('')
@@ -35,8 +36,6 @@ export default function AddGatewayView({validationKey, gateways, onAdd, onCancel
     if (!validationKey)
         return <div className="loader"/>
 
-    const cloudInit = formatConfig(validationKey, port)
-
     return <div className="space">
         <hr/>
         <h3>Cloud-init config script</h3>
@@ -52,15 +51,11 @@ export default function AddGatewayView({validationKey, gateways, onAdd, onCancel
                 API requests from such countries.
             </p>
         </div>
-        <div className="relative">
-            <CodeBlock lang="plain">{cloudInit}</CodeBlock>
-            <div style={{position: 'absolute', top: '0.2em', right: '0.1em', fontSize: '1.4em'}}>
-                <CopyToClipboard text={cloudInit} title="Copy cloud-init script to clipboard"/>
-            </div>
-        </div>
+        <GatewayScriptView keys={[validationKey]} port={port} onPortChange={changePort}/>
         <h3>Add gateway server</h3>
         <p className="dimmed text-tiny">
-            Deploy new server or cloud instance following the instructions above, then copy-paste IP address here to register new gateway.
+            Deploy new server or cloud instance following the instructions above, then copy-paste IP address here to register new gateway
+            with the port of the script.
             At least 4 gateways required for the reliable node operation.
         </p>
         <div className="row">
@@ -83,12 +78,4 @@ export default function AddGatewayView({validationKey, gateways, onAdd, onCancel
             </div>
         </div>
     </div>
-}
-
-function formatConfig(validationKey, port) {
-    return `#cloud-config
-runcmd:
-  - ufw allow ${port}/tcp
-  - ufw --force enable
-  - docker run -d -p ${port}:8080 --name gateway --restart=unless-stopped -e GATEWAY_VALIDATION_KEY=${validationKey} reflectornet/reflector-gateway:latest`
 }
