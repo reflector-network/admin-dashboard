@@ -4,9 +4,19 @@ import {getStatistics} from '../../api/interface'
 import {signData} from '../../providers/albedo-provider'
 import clientStatus from '../../state/client-status'
 import AddGatewayView from './add-gateway-view'
+import ChangeKeyView from './change-key-view'
 import {validateGateways, decideGatewayToAdd} from './gateway-validator'
 import {deriveGatewayKeys} from './gateway-keys.mjs'
 import {describeReplacement, listWithGateway} from './gateway-validation.mjs'
+import {
+    describeSwitchRefusal,
+    endKeyChange,
+    isListFrozen,
+    keyChangeTexts,
+    readKeyChange,
+    showKeyChange,
+    startKeyChange
+} from './key-change.mjs'
 import {
     firstSetupScriptNote,
     gatewayOffer,
@@ -17,17 +27,25 @@ import {
 } from './node-version.mjs'
 
 /**
- * The node's gateway list, with the script and the form that add a gateway
- * @param {{gateways: string[], challenge: string, updateGateways: function, loadConfig: function, firstSetup: boolean,
- * alwaysReveal: boolean}} props - firstSetup: the list of the first setup, where the node may not be in the cluster
- * config yet; its script says which node version its gateways need, and a gateway the orchestrator could not check
- * because it does not know the node may be added without the check
+ * The node's gateway list, with the script and the form that add a gateway, and the change of the gateway key
+ * @param {{gateways: string[], challenge: string, updateGateways: function, changeChallenge: function(string): Promise,
+ * reloadGateways: function, loadConfig: function, firstSetup: boolean, alwaysReveal: boolean}} props - changeChallenge:
+ * switches the node to another challenge with the same list, given by the main gateway page only; reloadGateways: reads
+ * the node's gateway state again and shows it, given by the main gateway page only; firstSetup: the list of the first
+ * setup, where the node may not be in the cluster config yet; its script says which node version its gateways need, and
+ * a gateway the orchestrator could not check because it does not know the node may be added without the check
  * @return {JSX.Element}
  */
-export default function GatewayListView({gateways, challenge, updateGateways, loadConfig, firstSetup = false, alwaysReveal = false}) {
+export default function GatewayListView({
+    gateways, challenge, updateGateways, changeChallenge, reloadGateways, loadConfig, firstSetup = false,
+    alwaysReveal = false
+}) {
     const [showEditor, setShowEditor] = useState(false)
     //both gateway keys; null while the wallet has not given them, false once it refused a signature
     const [keys, setKeys] = useState(null)
+    //the next challenge of a key change that was started; null while none is
+    const [nextChallenge, setNextChallenge] = useState(null)
+    const mainPage = !firstSetup && !!changeChallenge
     const [gatewaysStatus, setGatewaysStatus] = useState({})
     //an add check is running: nothing else changes the list until it ends
     const [checking, setChecking] = useState(false)
@@ -35,7 +53,7 @@ export default function GatewayListView({gateways, challenge, updateGateways, lo
     //what an add check reads when it ends, seconds after the click
     const latest = useRef({})
     latest.current = {gateways, challenge, keys, updateGateways, mounted: true}
-    const offer = useGatewayOffer(!firstSetup)
+    const offer = useGatewayOffer(mainPage)
 
     useEffect(() => () => {
         //a check that ends after the list is gone adds nothing
@@ -61,6 +79,38 @@ export default function GatewayListView({gateways, challenge, updateGateways, lo
             current = false
         }
     }, [challenge])
+
+    useEffect(() => {
+        //a key change that was started and not finished is picked up again after a reload
+        setNextChallenge(mainPage && challenge ? readKeyChange(localStorage, challenge) : null)
+    }, [challenge, mainPage])
+
+    const startChange = useCallback(() => setNextChallenge(startKeyChange(localStorage, challenge)), [challenge])
+    const cancelChange = useCallback(() => {
+        endKeyChange(localStorage)
+        setNextChallenge(null)
+        //a switch whose answer was lost may have reached the node: the state read again shows the challenge the node
+        //uses, so a change the node already took is not offered again
+        if (reloadGateways)
+            reloadGateways()
+    }, [reloadGateways])
+    //the change stays open, and the list frozen, until the switch is saved and the list loaded again; a refused or
+    //failed switch leaves it open and stored. The list is checked again at the switch: an outdated gateway holds one
+    //key and would refuse the node afterwards, so the node is not switched while the list holds one
+    const applyChange = useCallback(async newChallenge => {
+        const statuses = await validateGateways(gateways, keys)
+        if (latest.current.mounted)
+            setGatewaysStatus(statuses)
+        const refusal = describeSwitchRefusal(gateways, statuses)
+        if (refusal) {
+            notify({type: 'error', message: refusal})
+            throw new Error(refusal)
+        }
+        await changeChallenge(newChallenge)
+        endKeyChange(localStorage)
+        if (latest.current.mounted)
+            setNextChallenge(null)
+    }, [changeChallenge, gateways, keys])
 
     const finishEditing = useCallback(() => setShowEditor(false), [])
     const removeGateway = useCallback(gatewayToRemove => {
@@ -117,8 +167,15 @@ export default function GatewayListView({gateways, challenge, updateGateways, lo
     if (!gateways)
         return <div className="loader"/>
 
+    const keyChangeState = {mainPage, gateways, keys, offer, checking, open: !!nextChallenge}
+    //while a key change is open no gateway is added or removed, until it is cancelled or the switch is saved and the
+    //list loaded again
+    const frozen = isListFrozen(keyChangeState)
+
     let adding
-    if (offer === 'waiting') {
+    if (frozen) {
+        adding = <div className="space dimmed text-small">{keyChangeTexts.frozenList}</div>
+    } else if (offer === 'waiting') {
         //the main page offers no script while the node's version is not known, and keeps asking for it
         adding = <div className="space dimmed text-small">{waitingForVersionNotice}</div>
     } else if (offer === 'tooOld') {
@@ -133,17 +190,27 @@ export default function GatewayListView({gateways, challenge, updateGateways, lo
         adding = <div className="space"><a href="#" className="icon-add-circle" onClick={() => setShowEditor(true)}>Add gateway</a></div>
     }
 
+    let keyChange = null
+    const keyChangeShown = showKeyChange(keyChangeState)
+    if (keyChangeShown === 'change') {
+        keyChange = <ChangeKeyView key={nextChallenge} nextChallenge={nextChallenge} keys={keys} checking={checking}
+                                   onApply={applyChange} onCancel={cancelChange}/>
+    } else if (keyChangeShown === 'link') {
+        keyChange = <div className="space"><a href="#" className="icon-key" onClick={startChange}>Change gateway key</a></div>
+    }
+
     return <>
         {!gateways.length ?
             //no upload while a check runs: it would replace the list and the challenge under the check
             (checking ? null : <GatewayConfigLoader loadConfig={loadConfig}/>) :
             <ul className="space">
                 {gateways.map(gateway =>
-                    <GatewayRecord key={gateway} gateway={gateway} onRemove={checking ? null : removeGateway}
+                    <GatewayRecord key={gateway} gateway={gateway} onRemove={checking || frozen ? null : removeGateway}
                                    offer={offer} status={gatewaysStatus[gateway]} alwaysReveal={alwaysReveal}/>)}
             </ul>}
         <hr className="space"/>
         {adding}
+        {keyChange}
     </>
 }
 

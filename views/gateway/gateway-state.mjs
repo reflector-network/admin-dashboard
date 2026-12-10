@@ -19,6 +19,24 @@ export function readGatewaysState(res) {
     }
 }
 
+//shown when the main gateway page was about to save a list and found that the node uses another challenge
+export const changedElsewhereNotice = 'The gateway settings of the node were changed elsewhere. The page shows them now; repeat the action if it is still needed.'
+
+/**
+ * Whether the main gateway page may save a gateway list. A saved list carries the challenge the page holds, and the
+ * node takes it with the list: a page that still holds an old challenge, in another tab or on another device, or after
+ * a key switch whose answer was lost, would switch the node back to it, and every gateway re-created for the new key
+ * would then refuse the node. So the node's state is read again just before the save, and the list is saved only while
+ * the node uses the page's challenge
+ * @param {string} challenge - the challenge the page holds
+ * @param {{challenge: string}|null} [reloaded] - the node's state as readGatewaysState gives it, read just before the
+ * save; null when it could not be read
+ * @return {boolean}
+ */
+export function maySaveList(challenge, reloaded) {
+    return !!reloaded && reloaded.challenge === challenge
+}
+
 /**
  * Reads a refused or failed GATEWAYS_GET. A refusal, for example a node that is not connected, says nothing about the
  * node's configuration, so it never leads to the initial setup screen, which would invite a new config for a node that
