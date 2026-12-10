@@ -5,8 +5,10 @@ export const gatewayImage = 'reflectornet/reflector-gateway:v1.1.0'
 /**
  * The cloud-init script that turns a host with Docker into a gateway. The published port stays open to any address:
  * a node can move to another server or address, and a gateway is not configured again after it is created, so the
- * port cannot be tied to the node's address. What keeps others out is the gateway's key. Every value is checked
- * before it gets into the script, because the script runs as root on the new host
+ * port cannot be tied to the node's address. What keeps others out is the gateway's key. The script turns the host's
+ * firewall on, which refuses every port that has no rule: SSH gets one, limited against repeated connections, because
+ * the operator logs in to the host to replace the gateway. Every value is checked before it gets into the script,
+ * because the script runs as root on the new host
  * @param {{keys: string[], port: string|number}} params - the validation key, or the new
  * and the old one while a key is being changed; the port to publish
  * @return {string|null} the script, or null while a value is missing or is not what it has to be
@@ -32,6 +34,7 @@ export function formatCloudInit({keys, port}) {
     return `#cloud-config
 runcmd:
   - ufw allow ${publishedPort}/tcp
+  - ufw limit 22/tcp
   - ufw --force enable
   - docker run -d ${options.join(' ')} ${gatewayImage}
 `
