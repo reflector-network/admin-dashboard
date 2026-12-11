@@ -67,7 +67,7 @@ export default function DashboardPage() {
             </div>
         </div>
         <div className="space">
-            <NodeStatisticsView/>
+            <NodeStatisticsView contracts={configuration.currentConfig?.config.config.contracts}/>
         </div>
     </div>
 }

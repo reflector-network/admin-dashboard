@@ -8,7 +8,7 @@ import './node-statistics-view.scss'
 
 const statsRefreshInterval = 30//30 seconds
 
-export default withErrorBoundary(function NodeStatisticsView() {
+export default withErrorBoundary(function NodeStatisticsView({contracts}) {
     const allNodes = getNodeKeys()
     const [statistics, setStatistics] = useState()
 
@@ -75,7 +75,7 @@ export default withErrorBoundary(function NodeStatisticsView() {
                 </div>
             </div>
             <div className="column column-25 align-right health-map">
-                <OracleHealthMapView data={statistics}/>
+                <OracleHealthMapView data={statistics} contracts={contracts}/>
             </div>
         </div>
     </div>
