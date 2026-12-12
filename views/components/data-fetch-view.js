@@ -28,7 +28,7 @@ export default withErrorBoundary(function DataFetchView() {
         }
 
         function load() {
-            //every load signs a request with the wallet: do not start another while a prompt is open
+            //do not start another load while one is still running: a load may sign a request with the wallet or log in
             if (pending || stopped)
                 return
             pending = true
