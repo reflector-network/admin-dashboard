@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readGatewaysState, readGatewaysFailure, describeUnusable} from './gateway-state.mjs'
+import {readGatewaysState, readGatewaysFailure, describeUnusable, maySaveList, changedElsewhereNotice} from './gateway-state.mjs'
 
 test('a usable list is listed as it is', () => {
     assert.deepEqual(readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'c'}), {gateways: ['http://203.0.114.7:8080'], challenge: 'c', unusable: false, noConfig: false})
@@ -31,4 +31,24 @@ test('the unusable warning names the cause the listed entries point to', () => {
         'This node cannot use any gateway in its list, so it sends no webhooks and fetches no exchanges prices until the list is fixed. Every configured gateway was refused; replace or remove the refused entries.')
     assert.equal(describeUnusable({gateways: [], unusable: true}),
         'This node cannot use any gateway in its list, so it sends no webhooks and fetches no exchanges prices until the list is fixed. The node could not read its gateway list; push a valid list.')
+})
+
+test('a list is saved only while the node still uses the challenge the page holds', () => {
+    const reloaded = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'current-challenge'})
+    assert.equal(maySaveList('current-challenge', reloaded), true)
+})
+
+test('a page that holds another challenge than the node saves nothing, so it never switches the node back', () => {
+    //another tab or device changed the key, or a switch reached the node and its answer was lost
+    const switched = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'next-challenge'})
+    assert.equal(maySaveList('current-challenge', switched), false)
+    //the node has no gateway settings any more
+    assert.equal(maySaveList('current-challenge', readGatewaysState({})), false)
+    //nothing was read
+    assert.equal(maySaveList('current-challenge', null), false)
+    assert.equal(maySaveList('current-challenge', undefined), false)
+})
+
+test('the notice for gateway settings changed elsewhere', () => {
+    assert.equal(changedElsewhereNotice, 'The gateway settings of the node were changed elsewhere. The page shows them now; repeat the action if it is still needed.')
 })

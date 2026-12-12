@@ -1,23 +1,11 @@
-import React, {useCallback, useEffect, useState} from 'react'
-import {getLogFile, getServerLogs, postApi} from '../../api/interface'
+import React, {useEffect, useState} from 'react'
+import {getLogFile, getServerLogs} from '../../api/interface'
 import ConfigLayout from '../server-config/config-layout'
+import {getCutNotice} from './log-download.mjs'
 import './server-logs-view.scss'
 
 export default function ServerLogsView() {
     const [links, setLinks] = useState(['error.log'])
-    const [isTraceEnabled, setIsTraceEnabled] = useState(false)
-
-    const updateTrace = useCallback(e => {
-        const enabled = e.target.checked
-        postApi('logs/trace', {isTraceEnabled: enabled})
-            .then(res => {
-                if (res.error)
-                    throw new Error(res.error)
-                notify({type: 'success', message: 'Log trace settings updated'})
-                setIsTraceEnabled(enabled)
-            })
-            .catch(error => notify({type: 'error', message: error?.message || 'Failed to update tracing settings'}))
-    }, [])
 
     useEffect(() => {
         getServerLogs()
@@ -27,14 +15,10 @@ export default function ServerLogsView() {
                 //sort logs by newest
                 const logs = res.logFiles?.sort((a, b) => b.localeCompare(a))
                 setLinks(logs)
-                setIsTraceEnabled(res.isTraceEnabled)
             })
             .catch(error => notify({type: 'error', message: error?.message || 'Failed to load logs'}))
     }, [])
-    const tracingControl = <div className="micro-space">
-        <label><input type="checkbox" checked={isTraceEnabled} onChange={updateTrace}/> Tracing enabled</label>
-    </div>
-    return <ConfigLayout title="Server Logs" primaryAction={tracingControl}>
+    return <ConfigLayout title="Server Logs">
         {links.length ?
             <LogsList links={links}/> :
             <div className="space text-center space dimmed">(no log entries)</div>}
@@ -69,6 +53,10 @@ function downloadLogFile(e) {
             tempLink.click()
             document.body.removeChild(tempLink)
             window.URL.revokeObjectURL(downloadUrl)
+
+            const cutNotice = getCutNotice(link, data)
+            if (cutNotice)
+                notify({type: 'warning', message: cutNotice})
         })
         .catch(error => notify({type: 'error', message: error?.message || 'Failed to download logs'}))
 }

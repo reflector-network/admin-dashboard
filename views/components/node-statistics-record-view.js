@@ -2,6 +2,7 @@ import React from 'react'
 import {AccountAddress, ElapsedTime, UtcTimestamp} from '@stellar-expert/ui-framework'
 import {shortenString} from '@stellar-expert/formatter'
 import {resolveNodeName} from '../../api/interface'
+import {contractTypeTitle} from './contract-labels.mjs'
 
 export default function NodeStatisticsRecordView({pubkey, stat, allNodes}) {
     const contractStatistics = Object.values(stat.contractStatistics || stat.oracleStatistics || {})
@@ -97,8 +98,9 @@ function DaoStatsView({stat}) {
     </ContractStatWrapper>
 }
 
-function OracleStatsView({stat, type}) {
-    return <ContractStatWrapper stat={stat} title={type === 'oracle_beam' ? 'BeamOracle' : 'PulseOracle'}>
+//a price oracle or a beam: the node reports which of the two in the type of the statistics
+function OracleStatsView({stat}) {
+    return <ContractStatWrapper stat={stat} title={contractTypeTitle(stat.type)}>
         {!stat.isInitialized && <div>
             <span className="dimmed">Contract status: </span>
             <span className="inline-block"><i className="icon-warning-circle color-warning"/> Not initialized</span>

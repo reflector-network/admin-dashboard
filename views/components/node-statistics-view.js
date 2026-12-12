@@ -3,11 +3,12 @@ import {InfoTooltip, withErrorBoundary} from '@stellar-expert/ui-framework'
 import {getNodeKeys, getStatistics, resolveNodeName} from '../../api/interface'
 import NodeStatisticsRecordView from './node-statistics-record-view'
 import OracleHealthMapView from './oracle-health-map-view'
+import {readClusterFetchIssues, readNodeFetchIssues} from './data-fetch-format.mjs'
 import './node-statistics-view.scss'
 
 const statsRefreshInterval = 30//30 seconds
 
-export default withErrorBoundary(function NodeStatisticsView() {
+export default withErrorBoundary(function NodeStatisticsView({contracts}) {
     const allNodes = getNodeKeys()
     const [statistics, setStatistics] = useState()
 
@@ -45,6 +46,9 @@ export default withErrorBoundary(function NodeStatisticsView() {
     return <div className="segment blank">
         <h3 style={{padding: 0}}><i className="icon-hexagon-dice"/>Quorum state</h3>
         <hr className="flare"/>
+        {readClusterFetchIssues(statistics).map((line, i) => <div key={[i, line].join(' ')} className="text-small">
+            <i className="icon-warning color-warning"/> {line}
+        </div>)}
 
         <div className="row">
             <div className="column column-75">
@@ -56,6 +60,7 @@ export default withErrorBoundary(function NodeStatisticsView() {
                         if (Math.abs(timeshift) > 5000) {
                             connectionIssues.push('Check server time')
                         }
+                        connectionIssues.push(...readNodeFetchIssues(statistics, node))
                         return <div key={node} className="column column-33">
                             <h3 style={{marginBottom: '0.2em'}}>
                                 {resolveNodeName(node).toUpperCase()} NODE
@@ -70,7 +75,7 @@ export default withErrorBoundary(function NodeStatisticsView() {
                 </div>
             </div>
             <div className="column column-25 align-right health-map">
-                <OracleHealthMapView data={statistics}/>
+                <OracleHealthMapView data={statistics} contracts={contracts}/>
             </div>
         </div>
     </div>

@@ -1,38 +1,25 @@
 import {postApi} from '../../api/interface'
+import {createGatewayValidation, decideGatewayToAdd as decide} from './gateway-validation.mjs'
 
-const validatedGateways = {}
+const post = (urls, {validationKey, signingKey}, adding = false) =>
+    postApi('validate-gateways', adding ? {urls, validationKey, signingKey, adding} : {urls, validationKey, signingKey})
 
 /**
+ * Validates the gateways through the orchestrator; a gateway seen as healthy is not validated again in this session
  * @param {string[]} gateways
- * @param {string} validationKey
- * @return {Promise<{status: string}|*>}
+ * @param {{validationKey: string, signingKey: string}} keys
+ * @return {Promise<Object<string, string>>} the text to show for each gateway
  */
-export async function validateGateways(gateways, validationKey) {
-    const gatewaysToValidate = []
-    const res = {}
-    for (let gateway of gateways) {
-        const prev = validatedGateways[gateway]
-        if (prev?.status === 'healthy') {
-            res[gateway] = 'healthy'
-        } else {
-            gatewaysToValidate.push(gateway)
-        }
-    }
-    try {
-        const validationResult = await postApi('validate-gateways', {urls: gatewaysToValidate, validationKey})
-        for (const [gateway, result] of Object.entries(validationResult)) {
-            let status = result.status
-            if (result.error) {
-                status += ` (${result.error})`
-            }
-            res[gateway] = validatedGateways[gateway] = status
-        }
-    } catch (e) {
-        console.error(e)
-        //the orchestrator's reason, for example a url the gateway rules refuse, instead of a bare failure
-        for (let gateway of gatewaysToValidate) {
-            res[gateway] = `unknown (${e?.message || 'validation request failed'})`
-        }
-    }
-    return res
-}
+export const validateGateways = createGatewayValidation(post)
+
+/**
+ * Has the orchestrator check a gateway before it is added: only one that runs 1.1.0 or later and takes requests signed
+ * with key 2 passes, and only for a node of the lowest node version or later. In the first setup a node the
+ * orchestrator does not know yet may add a gateway without the check
+ * @param {string} gateway - url of the gateway
+ * @param {{validationKey: string, signingKey: string}} keys - the node's gateway keys
+ * @param {boolean} [firstSetup] - the gateway is added in the first setup
+ * @return {Promise<{refusal: string}|{question: string}>} the reason the gateway is not added, or the question the
+ * operator confirms to add it
+ */
+export const decideGatewayToAdd = (gateway, keys, firstSetup) => decide(post, gateway, keys, firstSetup)

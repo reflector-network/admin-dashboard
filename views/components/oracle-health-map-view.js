@@ -3,24 +3,30 @@ import {AccountAddress, formatExplorerLink, Tooltip, UtcTimestamp, withErrorBoun
 import './oracle-health-map-view.scss'
 import {shortenString} from '@stellar-expert/formatter'
 import ContractType from './contract-type'
+import {contractSource} from './contract-labels.mjs'
 
-const OracleHealthMapView = withErrorBoundary(function OracleHealthMapView({data}) {
+//the source sits right under the contract name, and keeps the space to the timeline that the heading had
+const sourceLineStyle = {marginTop: '-0.3rem', lineHeight: 1.2, marginBottom: '0.9rem'}
+
+const OracleHealthMapView = withErrorBoundary(function OracleHealthMapView({data, contracts}) {
     if (!data.timelines)
         return <div className="loader"/>
 
     return <div className="oracle-updates-container micro-space">
-        {Object.entries(data.timelines).map(([id, timeline]) => (
-            <div key={id}>
-                <h4>
+        {Object.entries(data.timelines).map(([id, timeline]) => {
+            const source = contractSource(contracts, id)
+            return <div key={id}>
+                <h4 style={source ? {marginBottom: 0} : undefined}>
                     <ContractType type={data.contractsInfo[id].type}/> <AccountAddress account={id} chars={8} name={false}/>
                 </h4>
+                {!!source && <div className="text-tiny" style={sourceLineStyle}>{source}</div>}
                 <div className="oracle-health-timeline-container">
                     {Object.entries(timeline).map(([ts, update]) => (
                         <TimelineCell key={ts} ts={ts} update={update} nodes={data.nodes}/>
                     ))}
                 </div>
             </div>
-        ))}
+        })}
     </div>
 })
 
