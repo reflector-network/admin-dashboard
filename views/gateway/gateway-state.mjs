@@ -34,7 +34,8 @@ export function gatewaysBody({challenge, urls, signedOnly}) {
     return body
 }
 
-//shown when the main gateway page was about to save a list and found that the node uses another challenge
+//shown when the main gateway page was about to save a list or switch the key and found that the node uses another
+//challenge, or reports another flag than the one the page worked from
 export const changedElsewhereNotice = 'The gateway settings of the node were changed elsewhere. The page shows them now; repeat the action if it is still needed.'
 
 /**
@@ -42,16 +43,20 @@ export const changedElsewhereNotice = 'The gateway settings of the node were cha
  * node takes it with the list: a page that still holds an old challenge, in another tab or on another device, or after
  * a key switch whose answer was lost, would switch the node back to it, and every gateway re-created for the new key
  * would then refuse the node. So the node's state is read again just before the save, and the list is saved only while
- * the node uses the page's challenge
+ * the node uses the page's challenge and reports the flag the page worked from
  * @param {string} challenge - the challenge the page holds
  * @param {{challenge: string, signedOnly: (boolean|undefined)}|null} [reloaded] - the node's state as readGatewaysState
  * gives it, read just before the save; null when it could not be read
  * @param {boolean} [signedOnly] - the flag the save carries; undefined when the page computed none. A save without one
  * is refused when the node reports a flag now
+ * @param {boolean} [pageSignedOnly] - the node's flag as the page holds it; undefined for a node that reported none. A
+ * node that reports a boolean flag now, other than this one, was changed elsewhere and nothing is saved
  * @return {boolean}
  */
-export function maySaveList(challenge, reloaded, signedOnly) {
+export function maySaveList(challenge, reloaded, signedOnly, pageSignedOnly) {
     if (!reloaded || reloaded.challenge !== challenge)
+        return false
+    if (typeof reloaded.signedOnly === 'boolean' && reloaded.signedOnly !== pageSignedOnly)
         return false
     //a node that reports the flag now, which the page did not know when it computed the save, would have its flag cleared
     return !(typeof reloaded.signedOnly === 'boolean' && typeof signedOnly !== 'boolean')

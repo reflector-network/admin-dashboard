@@ -57,7 +57,7 @@ export default function GatewaysView() {
     const updateGateways = useCallback((newGateways, newSignedOnly) => getGatewaysInfo()
         .then(res => {
             const reloaded = readGatewaysState(res)
-            if (!maySaveList(challenge, reloaded, newSignedOnly)) {
+            if (!maySaveList(challenge, reloaded, newSignedOnly, signedOnly)) {
                 show(reloaded)
                 notify({type: 'warning', message: changedElsewhereNotice})
                 return
@@ -75,7 +75,7 @@ export default function GatewaysView() {
         })
         .catch(e => {
             notify({type: 'error', message: 'Failed to update gateways configuration. ' + (e?.message || '')})
-        }), [challenge, show, load])
+        }), [challenge, signedOnly, show, load])
 
     //a failed switch: the node's state is read again, because the save may have reached the node with its answer lost: a
     //node that uses the new challenge has switched, and this resolves to 'switched' (the list is already loaded again).
@@ -87,23 +87,25 @@ export default function GatewaysView() {
         throw e
     }), [load])
 
-    //a switch without a flag is made only while the node still reports none: one that began to report it after the page
-    //loaded would have its flag cleared. The node's state is then read again and shown, as for a list save. For a node
-    //that reports no flag the read also refuses the switch when the node's challenge was changed elsewhere (what
-    //maySaveList checks), which is intended. A read that fails is a failed switch: it resolves to 'switched' when the
-    //node turns out to use the new challenge already, and to nothing in every other case
+    //the node's state is read before every switch, and the switch is made only while the node uses the page's challenge
+    //and reports the flag the page worked from (what maySaveList checks): a node whose flag or challenge was changed
+    //elsewhere is shown as it is now, as for a list save. A node that uses the new challenge already is shown and the
+    //switch resolves to 'switched'. A read that fails is a failed switch: it resolves to 'switched' when the node turns
+    //out to use the new challenge already, and rejects in every other case
     const keyChangeMayGo = useCallback((newChallenge, newSignedOnly) => {
-        if (typeof newSignedOnly === 'boolean')
-            return Promise.resolve()
         return getGatewaysInfo().then(res => {
             const reloaded = readGatewaysState(res)
-            if (!maySaveList(challenge, reloaded, newSignedOnly)) {
+            if (reloaded.challenge === newChallenge) {
+                show(reloaded)
+                return 'switched'
+            }
+            if (!maySaveList(challenge, reloaded, newSignedOnly, signedOnly)) {
                 show(reloaded)
                 notify({type: 'warning', message: changedElsewhereNotice})
                 throw new Error(changedElsewhereNotice)
             }
         }, e => switchFailed(newChallenge, e))
-    }, [challenge, show, switchFailed])
+    }, [challenge, signedOnly, show, switchFailed])
 
     //the node derives both gateway keys from the challenge, so a new challenge gives new keys for the same gateway list.
     //It settles only after the switch has been saved and the list loaded again: until then the key change stays open

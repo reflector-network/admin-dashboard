@@ -53,26 +53,26 @@ test('a list save carries no flag for a node that does not know it, and makes no
 
 test('a list save that leaves the list empty carries false, and makes no check', async () => {
     const check = fakeCheck(allNew)
-    assert.equal(await flagForListSave({check, gateways: [], keys, shown: true, known: true}), false)
+    assert.equal(await flagForListSave({check, gateways: [], keys, shown: true, known: true, nodeValue: false}), false)
     assert.equal(check.calls.length, 0)
 })
 
-test('a list save follows a fresh check of the list', async () => {
+test('a list save of a node whose flag is off follows a fresh check of the list', async () => {
     const check = fakeCheck(allNew)
-    assert.equal(await flagForListSave({check, gateways: [a, b], keys, shown: false, known: true}), true)
+    assert.equal(await flagForListSave({check, gateways: [a, b], keys, shown: false, known: true, nodeValue: false}), true)
     assert.deepEqual(check.calls, [[[a, b], keys, {fresh: true}]])
-    assert.equal(await flagForListSave({check: fakeCheck(oneOld), gateways: [a, b], keys, shown: true, known: true}), false)
-    assert.equal(await flagForListSave({check: fakeCheck(noTell), gateways: [a, b], keys, shown: true, known: true}), true)
-    assert.equal(await flagForListSave({check: fakeCheck(noTell), gateways: [a, b], keys, shown: false, known: true}), false)
+    assert.equal(await flagForListSave({check: fakeCheck(oneOld), gateways: [a, b], keys, shown: true, known: true, nodeValue: false}), false)
+    assert.equal(await flagForListSave({check: fakeCheck(noTell), gateways: [a, b], keys, shown: true, known: true, nodeValue: false}), true)
+    assert.equal(await flagForListSave({check: fakeCheck(noTell), gateways: [a, b], keys, shown: false, known: true, nodeValue: false}), false)
 })
 
-test('a check that fails counts as cannot tell: the save carries the shown value', async t => {
+test('a check that fails counts as cannot tell: the save of a node whose flag is off carries the shown value', async t => {
     const logged = t.mock.method(console, 'error', () => {})
     const failing = fakeCheck(new Error('orchestrator down'))
-    assert.equal(await flagForListSave({check: failing, gateways: [a], keys, shown: true, known: true}), true)
-    assert.equal(await flagForListSave({check: failing, gateways: [a], keys, shown: false, known: true}), false)
+    assert.equal(await flagForListSave({check: failing, gateways: [a], keys, shown: true, known: true, nodeValue: false}), true)
+    assert.equal(await flagForListSave({check: failing, gateways: [a], keys, shown: false, known: true, nodeValue: false}), false)
     //a check without an answer counts the same
-    assert.equal(await flagForListSave({check: fakeCheck(undefined), gateways: [a], keys, shown: true, known: true}), true)
+    assert.equal(await flagForListSave({check: fakeCheck(undefined), gateways: [a], keys, shown: true, known: true, nodeValue: false}), true)
     assert.equal(logged.mock.callCount(), 2)
 })
 
@@ -90,11 +90,11 @@ test('a switch save whose check fails: the shown value is saved only when the op
 })
 
 test('the flag of a list whose check is at hand follows the same rules as a list save', () => {
-    assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: false, known: true}), true)
-    assert.equal(flagForCheckedList({gateways: [a, b], kinds: oneOld.kinds, shown: true, known: true}), false)
-    assert.equal(flagForCheckedList({gateways: [a, b], kinds: noTell.kinds, shown: true, known: true}), true)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: false, known: true, nodeValue: false}), true)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: oneOld.kinds, shown: true, known: true, nodeValue: false}), false)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: noTell.kinds, shown: true, known: true, nodeValue: false}), true)
     assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: false, known: false}), undefined)
-    assert.equal(flagForCheckedList({gateways: [], kinds: {}, shown: true, known: true}), false)
+    assert.equal(flagForCheckedList({gateways: [], kinds: {}, shown: true, known: true, nodeValue: false}), false)
 })
 
 test('runFreshCheck gives the statuses and kinds, or empty ones with failed when the check fails', async t => {
@@ -114,11 +114,11 @@ test('runCheck asks for a fresh check or the remembered one, as told', async () 
     assert.deepEqual(remembered.calls, [[[a], keys, {fresh: false}]])
 })
 
-test('a list save without keys makes no request and counts as cannot tell', async () => {
+test('a list save of a node whose flag is off, without keys, makes no request and counts as cannot tell', async () => {
     for (const noKeys of [null, false, undefined]) {
         const check = fakeCheck(allNew)
-        assert.equal(await flagForListSave({check, gateways: [a, b], keys: noKeys, shown: true, known: true}), true)
-        assert.equal(await flagForListSave({check, gateways: [a, b], keys: noKeys, shown: false, known: true}), false)
+        assert.equal(await flagForListSave({check, gateways: [a, b], keys: noKeys, shown: true, known: true, nodeValue: false}), true)
+        assert.equal(await flagForListSave({check, gateways: [a, b], keys: noKeys, shown: false, known: true, nodeValue: false}), false)
         assert.equal(check.calls.length, 0)
     }
 })
@@ -143,7 +143,42 @@ test('a switch save whose request failed saves the operator value when the page 
     assert.equal(result.signedOnly, true)
 })
 
-test('a list save whose request failed carries the shown value', async () => {
-    assert.equal(await flagForListSave({check: fakeCheck(requestFailed), gateways: [a, b], keys, shown: true, known: true}), true)
-    assert.equal(await flagForListSave({check: fakeCheck(requestFailed), gateways: [a, b], keys, shown: false, known: true}), false)
+test('a list save of a node whose flag is off, whose request failed, carries the shown value', async () => {
+    assert.equal(await flagForListSave({check: fakeCheck(requestFailed), gateways: [a, b], keys, shown: true, known: true, nodeValue: false}), true)
+    assert.equal(await flagForListSave({check: fakeCheck(requestFailed), gateways: [a, b], keys, shown: false, known: true, nodeValue: false}), false)
+})
+
+test('a list save of a node whose flag is on carries true and makes no check', async () => {
+    for (const [result, shown] of [[allNew, false], [oneOld, true], [oneOld, false], [noTell, false], [requestFailed, false]]) {
+        const check = fakeCheck(result)
+        assert.equal(await flagForListSave({check, gateways: [a, b], keys, shown, known: true, nodeValue: true}), true)
+        assert.equal(check.calls.length, 0)
+    }
+})
+
+test('a list save of a node whose flag is on and whose list ends empty carries false', async () => {
+    const check = fakeCheck(allNew)
+    assert.equal(await flagForListSave({check, gateways: [], keys, shown: true, known: true, nodeValue: true}), false)
+    assert.equal(check.calls.length, 0)
+})
+
+test('a list save of a node whose flag is off checks the list fresh once and follows it', async () => {
+    const check = fakeCheck(oneOld)
+    assert.equal(await flagForListSave({check, gateways: [a, b], keys, shown: true, known: true, nodeValue: false}), false)
+    assert.deepEqual(check.calls, [[[a, b], keys, {fresh: true}]])
+})
+
+test('the flag of a checked list keeps a flag that is on, whatever the check found', () => {
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: oneOld.kinds, shown: false, known: true, nodeValue: true}), true)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: noTell.kinds, shown: false, known: true, nodeValue: true}), true)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: false, known: true, nodeValue: true}), true)
+    assert.equal(flagForCheckedList({gateways: [], kinds: {}, shown: true, known: true, nodeValue: true}), false)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: true, known: false, nodeValue: true}), undefined)
+})
+
+test('the flag of a checked list of a node whose flag is off follows the check', () => {
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: oneOld.kinds, shown: true, known: true, nodeValue: false}), false)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: noTell.kinds, shown: false, known: true, nodeValue: false}), false)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: noTell.kinds, shown: true, known: true, nodeValue: false}), true)
+    assert.equal(flagForCheckedList({gateways: [a, b], kinds: allNew.kinds, shown: false, known: true, nodeValue: false}), true)
 })

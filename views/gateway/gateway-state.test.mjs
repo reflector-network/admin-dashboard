@@ -53,35 +53,51 @@ test('the unusable warning names the cause the listed entries point to', () => {
 
 test('a list is saved only while the node still uses the challenge the page holds', () => {
     const reloaded = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'current-challenge'})
-    assert.equal(maySaveList('current-challenge', reloaded), true)
+    assert.equal(maySaveList('current-challenge', reloaded, undefined, undefined), true)
 })
 
 test('a page that holds another challenge than the node saves nothing, so it never switches the node back', () => {
     //another tab or device changed the key, or a switch reached the node and its answer was lost
     const switched = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'next-challenge'})
-    assert.equal(maySaveList('current-challenge', switched), false)
+    assert.equal(maySaveList('current-challenge', switched, undefined, undefined), false)
     //the node has no gateway settings any more
-    assert.equal(maySaveList('current-challenge', readGatewaysState({})), false)
+    assert.equal(maySaveList('current-challenge', readGatewaysState({}), undefined, undefined), false)
     //nothing was read
-    assert.equal(maySaveList('current-challenge', null), false)
-    assert.equal(maySaveList('current-challenge', undefined), false)
+    assert.equal(maySaveList('current-challenge', null, undefined, undefined), false)
+    assert.equal(maySaveList('current-challenge', undefined, undefined, undefined), false)
 })
 
 test('a list is not saved without a flag when the node reports one now: the save would clear it', () => {
     const reported = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'current-challenge', signedOnly: false})
-    assert.equal(maySaveList('current-challenge', reported, undefined), false)
-    assert.equal(maySaveList('current-challenge', reported, false), true)
-    assert.equal(maySaveList('current-challenge', reported, true), true)
+    assert.equal(maySaveList('current-challenge', reported, undefined, false), false)
+    assert.equal(maySaveList('current-challenge', reported, false, false), true)
+    assert.equal(maySaveList('current-challenge', reported, true, false), true)
     //a node that reports no flag is saved as before
     const plain = readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: 'current-challenge'})
-    assert.equal(maySaveList('current-challenge', plain, undefined), true)
+    assert.equal(maySaveList('current-challenge', plain, undefined, undefined), true)
     assert.equal(maySaveList('current-challenge', plain), true)
 })
 
 test('the key switch uses the same rule: a flag-less switch of a node that reports one is not made', () => {
     const reported = readGatewaysState({urls: [], challenge: 'current-challenge', signedOnly: true})
-    assert.equal(maySaveList('current-challenge', reported, undefined), false)
-    assert.equal(maySaveList('current-challenge', reported, true), true)
+    assert.equal(maySaveList('current-challenge', reported, undefined, true), false)
+    assert.equal(maySaveList('current-challenge', reported, true, true), true)
+})
+
+test('a list is not saved when the node reports another flag than the one the page worked from', () => {
+    const on = readGatewaysState({urls: [], challenge: 'current-challenge', signedOnly: true})
+    const off = readGatewaysState({urls: [], challenge: 'current-challenge', signedOnly: false})
+    assert.equal(maySaveList('current-challenge', on, false, false), false)
+    assert.equal(maySaveList('current-challenge', off, true, true), false)
+    assert.equal(maySaveList('current-challenge', on, true, true), true)
+    assert.equal(maySaveList('current-challenge', off, false, false), true)
+    assert.equal(maySaveList('current-challenge', on, true, undefined), false)
+    assert.equal(maySaveList('current-challenge', off, false, undefined), false)
+    //a node that reports no flag now is saved as before, whatever flag the page worked from
+    const plain = readGatewaysState({urls: [], challenge: 'current-challenge'})
+    assert.equal(maySaveList('current-challenge', plain, undefined, true), true)
+    assert.equal(maySaveList('current-challenge', plain, undefined, false), true)
+    assert.equal(maySaveList('current-challenge', plain, true, undefined), true)
 })
 
 test('the notice for gateway settings changed elsewhere', () => {

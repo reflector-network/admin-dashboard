@@ -78,7 +78,8 @@ export function isCheckPending({checkedFor, gateways, keys}) {
 }
 
 /**
- * The value a save of the list for another reason carries when its check cannot tell: the one the switch shows
+ * The value a save of the list for another reason carries when the node's flag is off and its check cannot tell: the
+ * one the switch shows
  * @param {null|{value: boolean}} switchState - from readSwitch
  * @param {boolean|undefined} nodeValue - the node's flag; undefined for a node that does not report it
  * @return {boolean}

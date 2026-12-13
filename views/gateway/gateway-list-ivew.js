@@ -87,7 +87,7 @@ export default function GatewayListView({
             chosen
         }) :
         null
-    //the value every save of the list carries when the check cannot tell: the one the switch shows
+    //the value a save of the list carries when the node's flag is off and the check cannot tell: the one the switch shows
     const shownValue = shownSwitchValue(switchState, signedOnly)
     latest.current.shownValue = shownValue
 
@@ -132,7 +132,8 @@ export default function GatewayListView({
     }, [reloadGateways])
     //the change stays open, and the list frozen, until the switch is saved and the list loaded again; a refused or
     //failed switch leaves it open and stored. The list is checked again, fresh, at the switch: an outdated gateway is
-    //replaced first, so the node is not switched while the list holds one. The same check gives the flag of the save
+    //replaced first, so the node is not switched while the list holds one. The same check gives the flag of the save for a
+    //node whose flag is off; with the flag on, the check only decides that refusal and the save carries true
     const applyChange = useCallback(async newChallenge => {
         //only a node that reports the flag gets the fresh check; any other node is checked as before
         const {statuses, kinds: freshKinds, failed} = await runCheck(checkGateways, gateways, keys, {fresh: known})
@@ -148,15 +149,16 @@ export default function GatewayListView({
             notify({type: 'error', message: refusal})
             throw new Error(refusal)
         }
-        await changeChallenge(newChallenge, flagForCheckedList({gateways, kinds: freshKinds, shown: shownValue, known}))
+        await changeChallenge(newChallenge, flagForCheckedList({gateways, kinds: freshKinds, shown: shownValue, known, nodeValue: signedOnly}))
         endKeyChange(localStorage)
         if (latest.current.mounted)
             setNextChallenge(null)
-    }, [changeChallenge, gateways, keys, shownValue, known])
+    }, [changeChallenge, gateways, keys, shownValue, known, signedOnly])
 
     const finishEditing = useCallback(() => setShowEditor(false), [])
     //the list is locked, like for an add, from the end of the confirm until the save is done: the fresh check of the
-    //remaining gateways takes seconds, and no other writer of the list may run meanwhile
+    //remaining gateways (made only for a node whose flag is off), the read of the node's state and the save take
+    //seconds, and no other writer of the list may run meanwhile
     const removeGateway = useCallback(gatewayToRemove => {
         confirm(`Remove ${gatewayToRemove} from the gateway list?`)
             .then(async () => {
@@ -180,7 +182,8 @@ export default function GatewayListView({
                         gateways: newList,
                         keys: latest.current.keys,
                         shown: latest.current.shownValue,
-                        known: typeof latest.current.signedOnly === 'boolean'
+                        known: typeof latest.current.signedOnly === 'boolean',
+                        nodeValue: latest.current.signedOnly
                     })
                     //the page was left meanwhile: nothing is saved and no notice belongs to the page that is open now
                     if (!latest.current.mounted)
@@ -234,7 +237,8 @@ export default function GatewayListView({
                 gateways: newList,
                 keys: checkedKeys,
                 shown: latest.current.shownValue,
-                known: typeof latest.current.signedOnly === 'boolean'
+                known: typeof latest.current.signedOnly === 'boolean',
+                nodeValue: latest.current.signedOnly
             })
             if (!isCurrent())
                 return
