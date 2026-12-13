@@ -5,7 +5,7 @@ export const signingLabel = 'gateway-signing:'
 /**
  * Derives the node's two gateway keys from its gateway challenge, with the wallet that holds the node's key. Key 1, the
  * validation key, is the signature of the challenge: an old gateway (1.0.7) takes it in a header. Key 2, the signing
- * key, is the signature of the challenge behind the signing label: a new gateway (1.2.0 or later; a gateway takes signed requests from 1.1.0 on) takes only requests
+ * key, is the signature of the challenge behind the signing label: a gateway from 1.2.0 on takes only requests
  * signed with it, and it is never sent to a gateway
  * @param {string} challenge - the node's gateway challenge
  * @param {function(string): Promise<string>} signData - signs a text with the wallet; answers the signature in hex

@@ -87,7 +87,7 @@ export function isListFrozen(state) {
 }
 
 /**
- * The keys the step-1 script gives a gateway: the new key 2 and the current key 2, which a gateway from 1.1.0 on holds (gateways added now run 1.2.0 or later)
+ * The keys the step-1 script gives a gateway: the new key 2 and the current key 2, which a gateway from 1.2.0 on holds
  * side by side. Key 1 is never in a script
  * @param {{signingKey: string}|null|false} nextKeys - the keys of the next challenge
  * @param {{signingKey: string}|null|false} keys - the keys of the node's current challenge
