@@ -43,6 +43,18 @@ export function formatGateways(gateways) {
     return `${answering} of ${configured}`
 }
 
+export const gatewayLockTitles = {
+    closed: 'This node sends its gateways only signed and encrypted data',
+    open: 'This node may still send a gateway its key and unencrypted data'
+}
+
+//'closed' when the node sends its gateways only signed and encrypted data, 'open' when it may not, null without gateway numbers.
+export function readGatewayLock(gateways) {
+    if (formatGateways(gateways) === dash || gateways.configured === 0)
+        return null
+    return gateways.signedOnly === true ? 'closed' : 'open'
+}
+
 function formatCount(count) {
     return typeof count === 'number' && Number.isFinite(count) ? String(count) : dash
 }
@@ -57,7 +69,11 @@ function readRow(row, withGateways) {
     for (const column of countColumns) {
         cells.push(formatCount(row[column]))
     }
-    return {pubkey: row.pubkey, issue: row.issue === true, cells}
+    const result = {pubkey: row.pubkey, issue: row.issue === true}
+    if (withGateways)
+        result.lock = readGatewayLock(row.gateways)
+    result.cells = cells
+    return result
 }
 
 //The time a table was built, as the UTC time of day; an empty string when there is no usable timestamp.
