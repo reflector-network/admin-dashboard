@@ -4,6 +4,7 @@ import sortObjectKeys from './../views/util/object-key-sorter'
 import {shortenString} from '@stellar-expert/formatter'
 import {buildRouteBinding} from './route-binding.mjs'
 import {readApiResponse} from './api-response.mjs'
+import {gatewaysBody} from '../views/gateway/gateway-state.mjs'
 import {AuthBy, createSession, describeLoginFailure, sendAuthorized} from './session.mjs'
 
 const nodesMapping = new Map()
@@ -51,8 +52,8 @@ export function getGatewaysInfo() {
     return getApi('gateways', {}, AuthBy.signature)
 }
 
-export function updateGatewaysInfo({challenge, urls}) {
-    return postApi('gateways', {challenge, urls}, AuthBy.signature)
+export function updateGatewaysInfo({challenge, urls, signedOnly}) {
+    return postApi('gateways', gatewaysBody({challenge, urls, signedOnly}), AuthBy.signature)
 }
 
 export function getMetrics() {

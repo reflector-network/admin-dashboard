@@ -12,6 +12,8 @@ export default function GatewaysView() {
     const [challenge, setChallenge] = useState()
     const [noConfig, setNoConfig] = useState(false)
     const [unusable, setUnusable] = useState(false)
+    //the node's signedOnly flag; undefined for a node that does not report it
+    const [signedOnly, setSignedOnly] = useState()
     const [loadError, setLoadError] = useState(null)
     const [_, loadGateways] = useState(0)
     //shows a gateway state read from the node
@@ -19,6 +21,7 @@ export default function GatewaysView() {
         setGateways(state.gateways)
         setChallenge(state.challenge)
         setUnusable(state.unusable)
+        setSignedOnly(state.signedOnly)
         setNoConfig(state.noConfig)
         setLoadError(null)
         //the setup screen keeps its temporary challenge in localStorage
@@ -50,42 +53,75 @@ export default function GatewaysView() {
 
     //the saved list carries the page's challenge, so it is saved only while the node still uses that challenge: a page
     //that holds an old one would switch the node back to it
-    const updateGateways = useCallback(newGateways => getGatewaysInfo()
+    //the flag goes along only for a node that reported one in its last answer
+    const updateGateways = useCallback((newGateways, newSignedOnly) => getGatewaysInfo()
         .then(res => {
             const reloaded = readGatewaysState(res)
-            if (!maySaveList(challenge, reloaded)) {
+            if (!maySaveList(challenge, reloaded, newSignedOnly)) {
                 show(reloaded)
                 notify({type: 'warning', message: changedElsewhereNotice})
                 return
             }
-            return updateGatewaysInfo({challenge, urls: newGateways})
+            return updateGatewaysInfo({
+                challenge,
+                urls: newGateways,
+                signedOnly: reloaded.signedOnly === undefined ? undefined : newSignedOnly
+            })
                 .then(() => {
                     notify({type: 'success', message: 'Gateways configuration updated'})
-                    loadGateways(new Date().getTime())
+                    //the list is locked until the reloaded one is shown; a failed reload shows what a failed load shows
+                    return load()
                 })
         })
         .catch(e => {
             notify({type: 'error', message: 'Failed to update gateways configuration. ' + (e?.message || '')})
-        }), [challenge, show])
+        }), [challenge, show, load])
+
+    //a failed switch: the node's state is read again, because the save may have reached the node with its answer lost: a
+    //node that uses the new challenge has switched, and this resolves to 'switched' (the list is already loaded again).
+    //Otherwise it rejects, and the change stays open
+    const switchFailed = useCallback((newChallenge, e) => load().then(reloaded => {
+        if (readFailedSwitch(newChallenge, reloaded) === 'switched')
+            return 'switched'
+        notify({type: 'error', message: 'Failed to switch the node to the new gateway key. ' + (e?.message || '')})
+        throw e
+    }), [load])
+
+    //a switch without a flag is made only while the node still reports none: one that began to report it after the page
+    //loaded would have its flag cleared. The node's state is then read again and shown, as for a list save. For a node
+    //that reports no flag the read also refuses the switch when the node's challenge was changed elsewhere (what
+    //maySaveList checks), which is intended. A read that fails is a failed switch: it resolves to 'switched' when the
+    //node turns out to use the new challenge already, and to nothing in every other case
+    const keyChangeMayGo = useCallback((newChallenge, newSignedOnly) => {
+        if (typeof newSignedOnly === 'boolean')
+            return Promise.resolve()
+        return getGatewaysInfo().then(res => {
+            const reloaded = readGatewaysState(res)
+            if (!maySaveList(challenge, reloaded, newSignedOnly)) {
+                show(reloaded)
+                notify({type: 'warning', message: changedElsewhereNotice})
+                throw new Error(changedElsewhereNotice)
+            }
+        }, e => switchFailed(newChallenge, e))
+    }, [challenge, show, switchFailed])
 
     //the node derives both gateway keys from the challenge, so a new challenge gives new keys for the same gateway list.
     //It settles only after the switch has been saved and the list loaded again: until then the key change stays open
-    //and the list frozen. A failed save is checked against the node's state read again, because the save may have
-    //reached the node with its answer lost: a node that uses the new challenge has switched. Otherwise it rejects, and
-    //the change stays open
-    const changeChallenge = useCallback(newChallenge => updateGatewaysInfo({challenge: newChallenge, urls: gateways})
-        .then(
-            //the node uses the new challenge from here on, also when the list cannot be loaded again
-            () => load(),
-            e => load().then(reloaded => {
-                if (readFailedSwitch(newChallenge, reloaded) === 'switched')
-                    return
-                notify({type: 'error', message: 'Failed to switch the node to the new gateway key. ' + (e?.message || '')})
-                throw e
-            }))
+    //and the list frozen. A failed save is checked against the node's state read again (switchFailed). A switch that
+    //keyChangeMayGo found already made is not saved again; the success notice is shown once, in every case
+    const changeChallenge = useCallback((newChallenge, newSignedOnly) => keyChangeMayGo(newChallenge, newSignedOnly)
+        .then(checked => checked === 'switched' ? undefined : updateGatewaysInfo({
+            challenge: newChallenge,
+            urls: gateways,
+            signedOnly: signedOnly === undefined ? undefined : newSignedOnly
+        })
+            .then(
+                //the node uses the new challenge from here on, also when the list cannot be loaded again
+                () => load(),
+                e => switchFailed(newChallenge, e)))
         .then(() => {
             notify({type: 'success', message: keyChangeTexts.switched})
-        }), [gateways, load])
+        }), [gateways, signedOnly, load, keyChangeMayGo, switchFailed])
 
     const retryLoad = useCallback(() => loadGateways(new Date().getTime()), [])
 
@@ -101,7 +137,7 @@ export default function GatewaysView() {
             </div> :
             noConfig ?
                 <InitGatewaysConfigView/> :
-                <GatewayListView gateways={gateways} challenge={challenge} updateGateways={updateGateways}
+                <GatewayListView gateways={gateways} challenge={challenge} signedOnly={signedOnly} updateGateways={updateGateways}
                                  changeChallenge={changeChallenge} reloadGateways={load}/>}
     </ConfigLayout>
 }

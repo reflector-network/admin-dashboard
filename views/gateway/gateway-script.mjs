@@ -1,6 +1,6 @@
 //The gateway release the script installs. A version is named, and not `latest`, so that what a new gateway runs is
 //decided by a dashboard release and not by the day the gateway happens to be created
-export const gatewayImage = 'reflectornet/reflector-gateway:v1.1.0'
+export const gatewayImage = 'reflectornet/reflector-gateway:v1.2.0'
 
 /**
  * The cloud-init script that turns a host with Docker into a gateway. The published port stays open to any address:

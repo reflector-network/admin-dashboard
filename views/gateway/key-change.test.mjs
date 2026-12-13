@@ -161,7 +161,7 @@ test('a next challenge is 32 random bytes in base64', () => {
 })
 
 test('the texts of the key change', () => {
-    assert.equal(keyChangeTexts.intro, 'A new challenge changes both keys of the node. Gateways from 1.1.0 on hold two keys at once, so they are changed without downtime. A gateway before 1.1.0 holds one key and cannot follow: replace such gateways with new ones first.')
+    assert.equal(keyChangeTexts.intro, 'A new challenge changes both keys of the node. A gateway can hold two keys at once, so the keys are changed without downtime. An outdated gateway (below 1.2.0) is replaced with a new one first.')
     assert.equal(keyChangeTexts.step1, 'Re-create every gateway with the new key and the current one')
     assert.equal(keyChangeTexts.step2, 'Switch the node to the new key')
     assert.equal(keyChangeTexts.confirmSwitch, 'Switch the node to the new key? Do this only after every gateway has been re-created with the script above.')
@@ -186,7 +186,7 @@ test('a failed switch is a failure while the node uses another challenge, or its
 
 const gatewayA = 'http://203.0.114.7:8080'
 const gatewayB = 'http://203.0.114.8:8080'
-const outdatedStatus = 'outdated (Gateway runs 1.0.7; 1.1.0 or later is needed. Create it again with the current script of the admin dashboard)'
+const outdatedStatus = 'outdated (Gateway runs 1.0.7; 1.2.0 or later is needed. Create it again with the current script of the admin dashboard)'
 
 test('the node is switched when the check at the switch finds no outdated gateway', () => {
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: 'healthy'}), null)
@@ -198,16 +198,16 @@ test('the node is switched when the check at the switch finds no outdated gatewa
     assert.equal(describeSwitchRefusal([gatewayA], {[gatewayA]: 'alive (Gateway did not proxy the upstream request)'}), null)
 })
 
-test('an outdated gateway in the list refuses the switch: it holds one key and would refuse the node afterwards', () => {
+test('an outdated gateway in the list refuses the switch: it is replaced first', () => {
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: outdatedStatus}),
-        `The node was not switched. An outdated gateway holds one key and would refuse the node after the switch. Replace it first with the script of step 1: ${gatewayB}`)
+        `The node was not switched. An outdated gateway is replaced first. Create it again with the current script of step 1: ${gatewayB}`)
     //every outdated gateway is named: a node whose gateways are all outdated would lose every one of them
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: outdatedStatus, [gatewayB]: 'outdated'}),
-        `The node was not switched. An outdated gateway holds one key and would refuse the node after the switch. Replace it first with the script of step 1: ${gatewayA}, ${gatewayB}`)
+        `The node was not switched. An outdated gateway is replaced first. Create it again with the current script of step 1: ${gatewayA}, ${gatewayB}`)
 })
 
 test('a list that could not be checked refuses the switch: an outdated gateway may be in it', () => {
-    const unchecked = 'The node was not switched: its gateways could not be checked, and an outdated gateway would refuse the node after the switch. Try again.'
+    const unchecked = 'The node was not switched: its gateways could not be checked, and an outdated gateway is replaced first. Try again.'
     //the check failed as a whole
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {
         [gatewayA]: 'unknown (validation request failed)',

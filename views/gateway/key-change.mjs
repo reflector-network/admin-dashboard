@@ -4,7 +4,7 @@ export const keyChangeStorageKey = 'gateway_key_change'
 
 //the texts of the key change
 export const keyChangeTexts = {
-    intro: 'A new challenge changes both keys of the node. Gateways from 1.1.0 on hold two keys at once, so they are changed without downtime. A gateway before 1.1.0 holds one key and cannot follow: replace such gateways with new ones first.',
+    intro: 'A new challenge changes both keys of the node. A gateway can hold two keys at once, so the keys are changed without downtime. An outdated gateway (below 1.2.0) is replaced with a new one first.',
     step1: 'Re-create every gateway with the new key and the current one',
     step2: 'Switch the node to the new key',
     confirmSwitch: 'Switch the node to the new key? Do this only after every gateway has been re-created with the script above.',
@@ -20,8 +20,9 @@ export const keyChangeTexts = {
  * first setup, for a list that holds a gateway, and with the node's keys at hand. Each of its scripts makes a gateway
  * that takes requests signed with key 2 only, so a node too old for such a gateway gets no key change, as it gets no
  * "Add gateway", and while the node's version is not known no change is started. A change that is open stays while the
- * version is not known, so that a reload in the middle of a change does not lose it. No change starts while an add
- * check runs; a change that is open stays, and does not switch the node until the check ends
+ * version is not known, so that a reload in the middle of a change does not lose it. No change starts while the list
+ * is being written (an add check, a removal, the save of a switch); a change that is open stays, and does not switch
+ * the node until the write ends
  * @param {{mainPage: boolean, gateways: string[], keys: ({validationKey: string, signingKey: string}|null|false),
  * offer: ('offered'|'waiting'|'tooOld'), checking: boolean, open: boolean}} state - mainPage: the page that can switch
  * the node to another challenge; keys: null while the wallet makes them, false once it refused; offer: what gatewayOffer
@@ -52,8 +53,8 @@ export function readFailedSwitch(nextChallenge, reloaded) {
 
 /**
  * Why the node is not switched to the new key, from a check of its gateway list made at the switch. An outdated gateway
- * holds one key and cannot be given the new one beside it, so after the switch it refuses the node, and a node whose
- * gateways are all outdated loses every one of them. While a change is open such a gateway is replaced with the script
+ * (before the lowest version that counts as new) is replaced first, so the node is not switched while the list holds
+ * one. While a change is open such a gateway is replaced with the script
  * of step 1, the only script the page shows then. A list that could not be checked may hold such a gateway, so it
  * refuses the switch as well
  * @param {string[]} gateways - the node's gateway list
@@ -65,10 +66,10 @@ export function describeSwitchRefusal(gateways, statuses) {
     const statusOf = gateway => statuses?.[gateway]
     const outdated = gateways.filter(gateway => typeof statusOf(gateway) === 'string' && statusOf(gateway).startsWith('outdated'))
     if (outdated.length)
-        return `The node was not switched. An outdated gateway holds one key and would refuse the node after the switch. Replace it first with the script of step 1: ${outdated.join(', ')}`
+        return `The node was not switched. An outdated gateway is replaced first. Create it again with the current script of step 1: ${outdated.join(', ')}`
     const unchecked = gateways.some(gateway => typeof statusOf(gateway) !== 'string' || statusOf(gateway).startsWith('unknown'))
     if (unchecked)
-        return 'The node was not switched: its gateways could not be checked, and an outdated gateway would refuse the node after the switch. Try again.'
+        return 'The node was not switched: its gateways could not be checked, and an outdated gateway is replaced first. Try again.'
     return null
 }
 
@@ -86,7 +87,7 @@ export function isListFrozen(state) {
 }
 
 /**
- * The keys the step-1 script gives a gateway: the new key 2 and the current key 2, which a gateway from 1.1.0 on holds
+ * The keys the step-1 script gives a gateway: the new key 2 and the current key 2, which a gateway from 1.1.0 on holds (gateways added now run 1.2.0 or later)
  * side by side. Key 1 is never in a script
  * @param {{signingKey: string}|null|false} nextKeys - the keys of the next challenge
  * @param {{signingKey: string}|null|false} keys - the keys of the node's current challenge

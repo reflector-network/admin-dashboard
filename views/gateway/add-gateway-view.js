@@ -4,13 +4,14 @@ import GatewayScriptView from './gateway-script-view'
 
 /**
  * The script that creates a gateway, and the form that adds one
- * @param {{keys: {validationKey: string, signingKey: string}, scriptNote: string, checking: boolean, gateways: string[],
- * onAdd: function, onCancel: function}} props - the node's gateway keys, of which the script carries key 2 only; a
- * sentence to show under the script; whether the orchestrator is checking a gateway to add, during which the form
- * takes no other
+ * @param {{keys: {validationKey: string, signingKey: string}, scriptNote: string, checking: boolean, adding: boolean,
+ * gateways: string[], onAdd: function, onCancel: function}} props - the node's gateway keys, of which the script carries
+ * key 2 only; a sentence to show under the script; checking: the list is being written (a gateway to add is being
+ * checked, a gateway is being removed, or the switch is being saved); the form takes no gateway meanwhile; adding: a
+ * gateway to add is being checked, which the Add button shows
  * @return {JSX.Element}
  */
-export default function AddGatewayView({keys, scriptNote, checking = false, gateways, onAdd, onCancel}) {
+export default function AddGatewayView({keys, scriptNote, checking = false, adding = false, gateways, onAdd, onCancel}) {
     const [ip, setIp] = useState('')
     const [port, setPort] = useState(sessionStorage.getItem('gateway-port') || '8080') //65,535
 
@@ -67,7 +68,7 @@ export default function AddGatewayView({keys, scriptNote, checking = false, gate
         <h3>Add gateway server</h3>
         <p className="dimmed text-tiny">
             Deploy new server or cloud instance following the instructions above, then copy-paste IP address here to register new gateway
-            with the port of the script. The orchestrator checks the gateway before it is added: it has to run version 1.1.0 or
+            with the port of the script. The orchestrator checks the gateway before it is added: it has to run version 1.2.0 or
             later and be created with this script.
             At least 4 gateways required for the reliable node operation.
         </p>
@@ -87,7 +88,7 @@ export default function AddGatewayView({keys, scriptNote, checking = false, gate
                 <Button outline block disabled={checking} onClick={onCancel}>Cancel</Button>
             </div>
             <div className="column column-50">
-                <Button block disabled={checking} loading={checking} onClick={add}>Add</Button>
+                <Button block disabled={checking} loading={adding} onClick={add}>Add</Button>
             </div>
         </div>
     </div>

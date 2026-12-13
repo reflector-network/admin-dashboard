@@ -5,9 +5,13 @@ import {signData} from '../../providers/albedo-provider'
 import clientStatus from '../../state/client-status'
 import AddGatewayView from './add-gateway-view'
 import ChangeKeyView from './change-key-view'
-import {validateGateways, decideGatewayToAdd} from './gateway-validator'
+import {checkGateways, decideGatewayToAdd} from './gateway-validator'
 import {deriveGatewayKeys} from './gateway-keys.mjs'
-import {describeReplacement, listWithGateway} from './gateway-validation.mjs'
+import {describeReplacement, listWithGateway, listWithoutGateway} from './gateway-validation.mjs'
+import {isCheckPending, readListKind, readSwitch, shownSwitchValue, signedOnlyTexts} from './signed-only.mjs'
+import {decideSwitchSave, flagForCheckedList, flagForListSave, runCheck} from './signed-only-save.mjs'
+import {changedElsewhereNotice} from './gateway-state.mjs'
+import SignedOnlySwitchView from './signed-only-switch-view'
 import {
     describeSwitchRefusal,
     endKeyChange,
@@ -28,16 +32,17 @@ import {
 
 /**
  * The node's gateway list, with the script and the form that add a gateway, and the change of the gateway key
- * @param {{gateways: string[], challenge: string, updateGateways: function, changeChallenge: function(string): Promise,
- * reloadGateways: function, loadConfig: function, firstSetup: boolean, alwaysReveal: boolean}} props - changeChallenge:
- * switches the node to another challenge with the same list, given by the main gateway page only; reloadGateways: reads
+ * @param {{gateways: string[], challenge: string, signedOnly: (boolean|undefined), updateGateways: function(string[], boolean),
+ * changeChallenge: function(string, boolean): Promise, reloadGateways: function, loadConfig: function, firstSetup: boolean, alwaysReveal: boolean}} props - changeChallenge:
+ * switches the node to another challenge with the same list, given by the main gateway page only; signedOnly: the node's
+ * flag, undefined for a node that does not report it, which then gets no switch and no flag; reloadGateways: reads
  * the node's gateway state again and shows it, given by the main gateway page only; firstSetup: the list of the first
  * setup, where the node may not be in the cluster config yet; its script says which node version its gateways need, and
  * a gateway the orchestrator could not check because it does not know the node may be added without the check
  * @return {JSX.Element}
  */
 export default function GatewayListView({
-    gateways, challenge, updateGateways, changeChallenge, reloadGateways, loadConfig, firstSetup = false,
+    gateways, challenge, signedOnly, updateGateways, changeChallenge, reloadGateways, loadConfig, firstSetup = false,
     alwaysReveal = false
 }) {
     const [showEditor, setShowEditor] = useState(false)
@@ -47,13 +52,44 @@ export default function GatewayListView({
     const [nextChallenge, setNextChallenge] = useState(null)
     const mainPage = !firstSetup && !!changeChallenge
     const [gatewaysStatus, setGatewaysStatus] = useState({})
-    //an add check is running: nothing else changes the list until it ends
+    //what the check says of each gateway: 'new', 'old' or null; and the list and keys that the last result of the check on view was for
+    const [kinds, setKinds] = useState({})
+    const [checkedFor, setCheckedFor] = useState(null)
+    //the value the operator set on the switch by hand; undefined until then
+    const [chosen, setChosen] = useState()
+    const [savingSwitch, setSavingSwitch] = useState(false)
+    //the list is being written (an add check, a removal, the save of the switch): no other writer changes it until that ends
     const [checking, setChecking] = useState(false)
+    //a gateway to add is being checked; named addRunning because adding names the section of the render
+    const [addRunning, setAddRunning] = useState(false)
+    //the url of the gateway whose removal is running; null while none is
+    const [removing, setRemoving] = useState(null)
     const checkRunning = useRef(false)
-    //what an add check reads when it ends, seconds after the click
+    //what a writer of the list reads when its check ends, seconds after the click
     const latest = useRef({})
-    latest.current = {gateways, challenge, keys, updateGateways, mounted: true}
+    latest.current = {gateways, challenge, keys, updateGateways, signedOnly, mounted: true}
     const offer = useGatewayOffer(mainPage)
+
+    const keyChangeState = {mainPage, gateways, keys, offer, checking, open: !!nextChallenge}
+    //while a key change is open no gateway is added or removed, until it is cancelled or the switch is saved and the
+    //list loaded again
+    const frozen = isListFrozen(keyChangeState)
+    const known = typeof signedOnly === 'boolean'
+    const listKind = readListKind(gateways, kinds)
+    //the switch waits for the first result of the check on view for the list that is shown
+    const switchState = mainPage ?
+        readSwitch({
+            nodeValue: signedOnly,
+            gateways,
+            listKind,
+            checking: isCheckPending({checkedFor, gateways, keys}),
+            frozen,
+            chosen
+        }) :
+        null
+    //the value every save of the list carries when the check cannot tell: the one the switch shows
+    const shownValue = shownSwitchValue(switchState, signedOnly)
+    latest.current.shownValue = shownValue
 
     useEffect(() => () => {
         //a check that ends after the list is gone adds nothing
@@ -95,33 +131,76 @@ export default function GatewayListView({
             reloadGateways()
     }, [reloadGateways])
     //the change stays open, and the list frozen, until the switch is saved and the list loaded again; a refused or
-    //failed switch leaves it open and stored. The list is checked again at the switch: an outdated gateway holds one
-    //key and would refuse the node afterwards, so the node is not switched while the list holds one
+    //failed switch leaves it open and stored. The list is checked again, fresh, at the switch: an outdated gateway is
+    //replaced first, so the node is not switched while the list holds one. The same check gives the flag of the save
     const applyChange = useCallback(async newChallenge => {
-        const statuses = await validateGateways(gateways, keys)
-        if (latest.current.mounted)
-            setGatewaysStatus(statuses)
+        //only a node that reports the flag gets the fresh check; any other node is checked as before
+        const {statuses, kinds: freshKinds, failed} = await runCheck(checkGateways, gateways, keys, {fresh: known})
+        if (latest.current.mounted) {
+            //a failed request shows its reason next to each gateway; a check that gave nothing leaves what is shown
+            if (Object.keys(statuses).length)
+                setGatewaysStatus(statuses)
+            if (!failed)
+                setKinds(freshKinds)
+        }
         const refusal = describeSwitchRefusal(gateways, statuses)
         if (refusal) {
             notify({type: 'error', message: refusal})
             throw new Error(refusal)
         }
-        await changeChallenge(newChallenge)
+        await changeChallenge(newChallenge, flagForCheckedList({gateways, kinds: freshKinds, shown: shownValue, known}))
         endKeyChange(localStorage)
         if (latest.current.mounted)
             setNextChallenge(null)
-    }, [changeChallenge, gateways, keys])
+    }, [changeChallenge, gateways, keys, shownValue, known])
 
     const finishEditing = useCallback(() => setShowEditor(false), [])
+    //the list is locked, like for an add, from the end of the confirm until the save is done: the fresh check of the
+    //remaining gateways takes seconds, and no other writer of the list may run meanwhile
     const removeGateway = useCallback(gatewayToRemove => {
         confirm(`Remove ${gatewayToRemove} from the gateway list?`)
-            .then(() => {
-                const newList = gateways.slice(0)
-                newList.splice(newList.indexOf(gatewayToRemove), 1)
-                updateGateways(newList)
-                setShowEditor(false)
+            .then(async () => {
+                if (checkRunning.current)
+                    return
+                checkRunning.current = true
+                setChecking(true)
+                setRemoving(gatewayToRemove)
+                try {
+                    if (!latest.current.mounted)
+                        return
+                    const listBefore = latest.current.gateways
+                    const newList = listWithoutGateway(listBefore, gatewayToRemove)
+                    if (!newList) {
+                        //the gateway is gone already: nothing else is removed in its place
+                        notify({type: 'warning', message: changedElsewhereNotice})
+                        return
+                    }
+                    const flag = await flagForListSave({
+                        check: checkGateways,
+                        gateways: newList,
+                        keys: latest.current.keys,
+                        shown: latest.current.shownValue,
+                        known: typeof latest.current.signedOnly === 'boolean'
+                    })
+                    //the page was left meanwhile: nothing is saved and no notice belongs to the page that is open now
+                    if (!latest.current.mounted)
+                        return
+                    if (latest.current.gateways !== listBefore) {
+                        notify({type: 'warning', message: changedElsewhereNotice})
+                        return
+                    }
+                    await latest.current.updateGateways(newList, flag)
+                    if (latest.current.mounted)
+                        setShowEditor(false)
+                } finally {
+                    checkRunning.current = false
+                    if (latest.current.mounted) {
+                        setChecking(false)
+                        setRemoving(null)
+                    }
+                }
             })
-    }, [gateways, updateGateways])
+    }, [])
 
     const addGateway = useCallback(async gatewayToAdd => {
         //one check at a time, also for two presses that come before the next render
@@ -129,12 +208,13 @@ export default function GatewayListView({
             return
         checkRunning.current = true
         setChecking(true)
+        setAddRunning(true)
         //the check takes seconds: its result counts only for the challenge and the keys it was made with, and the
         //gateway joins the list as it is when the operator confirms
         const {challenge: checkedChallenge, keys: checkedKeys} = latest.current
         const isCurrent = () => latest.current.challenge === checkedChallenge && latest.current.keys === checkedKeys
         try {
-            //a gateway is added only after the orchestrator has checked it: version 1.1.0 or later, created with the script
+            //a gateway is added only after the orchestrator has checked it: version 1.2.0 or later, created with the script
             const outcome = await decideGatewayToAdd(gatewayToAdd, checkedKeys, firstSetup)
             if (!isCurrent())
                 return
@@ -145,32 +225,106 @@ export default function GatewayListView({
             const confirmed = await confirm(outcome.question).then(() => true, () => false)
             if (!confirmed || !isCurrent())
                 return
-            const newList = listWithGateway(latest.current.gateways, gatewayToAdd, outcome)
+            const listBefore = latest.current.gateways
+            const newList = listWithGateway(listBefore, gatewayToAdd, outcome)
             if (!newList)
                 return
-            latest.current.updateGateways(newList)
-            setShowEditor(false)
+            const flag = await flagForListSave({
+                check: checkGateways,
+                gateways: newList,
+                keys: checkedKeys,
+                shown: latest.current.shownValue,
+                known: typeof latest.current.signedOnly === 'boolean'
+            })
+            if (!isCurrent())
+                return
+            //a list that changed during the check is not overwritten by one built from the old list
+            if (latest.current.gateways !== listBefore) {
+                notify({type: 'warning', message: changedElsewhereNotice})
+                return
+            }
+            await latest.current.updateGateways(newList, flag)
+            if (latest.current.mounted)
+                setShowEditor(false)
         } finally {
             checkRunning.current = false
-            if (latest.current.mounted)
+            if (latest.current.mounted) {
                 setChecking(false)
+                setAddRunning(false)
+            }
         }
     }, [firstSetup])
 
     useEffect(() => {
         if (!keys || !gateways)
             return
-        validateGateways(gateways, keys)
-            .then(setGatewaysStatus)
+        //a result that comes after the list or the keys changed is dropped
+        let current = true
+        checkGateways(gateways, keys)
+            .catch(e => {
+                console.error(e)
+                //a check that fails says nothing of any gateway
+                return {statuses: {}, kinds: {}}
+            })
+            .then(({statuses, kinds}) => {
+                if (!current)
+                    return
+                setGatewaysStatus(statuses)
+                setKinds(kinds)
+                setCheckedFor({gateways, keys})
+            })
+        return () => {
+            current = false
+        }
     }, [gateways, keys])
+
+    //the operator's choice holds only for the value and the list it was made on
+    useEffect(() => {
+        setChosen(undefined)
+    }, [signedOnly, gateways])
+
+    const saveSwitch = useCallback(async () => {
+        //the same lock as an add or a remove: nothing else writes the list while the switch is saved
+        if (checkRunning.current)
+            return
+        checkRunning.current = true
+        setChecking(true)
+        setSavingSwitch(true)
+        try {
+            const decision = await decideSwitchSave({
+                check: checkGateways,
+                gateways,
+                keys,
+                shownKind: listKind,
+                value: switchState.value
+            })
+            if (!latest.current.mounted)
+                return
+            if (!decision.save) {
+                if (!decision.failed) {
+                    setGatewaysStatus(decision.statuses)
+                    setKinds(decision.kinds)
+                }
+                setChosen(undefined)
+                notify({type: 'warning', message: decision.failed ? signedOnlyTexts.checkFailed : signedOnlyTexts.changed})
+                return
+            }
+            if (latest.current.gateways !== gateways) {
+                notify({type: 'warning', message: changedElsewhereNotice})
+                return
+            }
+            await updateGateways(gateways, decision.signedOnly)
+        } finally {
+            checkRunning.current = false
+            if (latest.current.mounted) {
+                setSavingSwitch(false)
+                setChecking(false)
+            }
+        }
+    }, [gateways, keys, listKind, switchState, updateGateways])
 
     if (!gateways)
         return <div className="loader"/>
-
-    const keyChangeState = {mainPage, gateways, keys, offer, checking, open: !!nextChallenge}
-    //while a key change is open no gateway is added or removed, until it is cancelled or the switch is saved and the
-    //list loaded again
-    const frozen = isListFrozen(keyChangeState)
 
     let adding
     if (frozen) {
@@ -185,7 +339,7 @@ export default function GatewayListView({
         adding = null
     } else if (showEditor) {
         adding = <AddGatewayView gateways={gateways} keys={keys} scriptNote={firstSetup ? firstSetupScriptNote : null}
-                                 checking={checking} onCancel={finishEditing} onAdd={addGateway}/>
+                                 checking={checking} adding={addRunning} onCancel={finishEditing} onAdd={addGateway}/>
     } else {
         adding = <div className="space"><a href="#" className="icon-add-circle" onClick={() => setShowEditor(true)}>Add gateway</a></div>
     }
@@ -206,9 +360,12 @@ export default function GatewayListView({
             <ul className="space">
                 {gateways.map(gateway =>
                     <GatewayRecord key={gateway} gateway={gateway} onRemove={checking || frozen ? null : removeGateway}
-                                   offer={offer} status={gatewaysStatus[gateway]} alwaysReveal={alwaysReveal}/>)}
+                                   offer={offer} status={gatewaysStatus[gateway]} alwaysReveal={alwaysReveal}
+                                   removing={removing === gateway}/>)}
             </ul>}
         <hr className="space"/>
+        {!!switchState && <SignedOnlySwitchView state={switchState} texts={signedOnlyTexts} saving={savingSwitch} locked={checking}
+                                                onChange={setChosen} onSave={saveSwitch}/>}
         {adding}
         {keyChange}
     </>
@@ -248,7 +405,7 @@ function useGatewayOffer(mainPage) {
     return offer
 }
 
-function GatewayRecord({gateway, status, offer, onRemove, alwaysReveal}) {
+function GatewayRecord({gateway, status, offer, onRemove, alwaysReveal, removing}) {
     const [revealed, setRevealed] = useState(alwaysReveal)
     let gatewayCaption = gateway
     if (!revealed && !alwaysReveal) {
@@ -259,7 +416,8 @@ function GatewayRecord({gateway, status, offer, onRemove, alwaysReveal}) {
         <i className="icon-agile"/>
         <code onMouseEnter={() => setRevealed(true)} onMouseLeave={() => setRevealed(false)} style={{cursor: 'default'}}>{gatewayCaption}</code>
         <CopyToClipboard text={gateway}/>
-        {!!onRemove && <a href="#" className="icon-cancel" title="Remove gateway from configuration" onClick={() => onRemove(gateway)}/>}&emsp;
+        {!!onRemove && <a href="#" className="icon-cancel" title="Remove gateway from configuration" onClick={() => onRemove(gateway)}/>}
+        {removing && <span className="text-small dimmed"> removing…</span>}&emsp;
         <span className="text-small dimmed" style={{cursor: 'help'}}> <GatewayStatus status={status}/></span>
         {!!replacement && <div className="text-tiny dimmed block-indent">{replacement}</div>}
     </li>

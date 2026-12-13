@@ -5,7 +5,8 @@
  * is set only by a successful answer that carries neither a challenge nor a gateway: a node with nothing configured
  * still answers with a challenge, so only such an answer calls for the initial setup screen
  * @param {{urls: (string[]|null), challenge: string, unusable: boolean}} res - orchestrator response
- * @return {{gateways: string[], challenge: string, unusable: boolean, noConfig: boolean}}
+ * the node's signedOnly flag is passed on only when it is a boolean; an older node has none, and then it is undefined
+ * @return {{gateways: string[], challenge: string, unusable: boolean, noConfig: boolean, signedOnly: (boolean|undefined)}}
  */
 export function readGatewaysState(res) {
     const urls = Array.isArray(res?.urls) ? res.urls : []
@@ -15,8 +16,22 @@ export function readGatewaysState(res) {
         gateways,
         challenge: res?.challenge,
         unusable: res?.unusable === true,
-        noConfig: !hasChallenge && gateways.length === 0
+        noConfig: !hasChallenge && gateways.length === 0,
+        signedOnly: typeof res?.signedOnly === 'boolean' ? res.signedOnly : undefined
     }
+}
+
+/**
+ * The body of a gateway list save. The flag goes along only when it is a boolean: the node refuses the whole list for
+ * any other value, and a node that does not report the flag gets the body it always got
+ * @param {{challenge: string, urls: string[], signedOnly: (boolean|undefined)}} list
+ * @return {{challenge: string, urls: string[], signedOnly: (boolean|undefined)}}
+ */
+export function gatewaysBody({challenge, urls, signedOnly}) {
+    const body = {challenge, urls}
+    if (typeof signedOnly === 'boolean')
+        body.signedOnly = signedOnly
+    return body
 }
 
 //shown when the main gateway page was about to save a list and found that the node uses another challenge
@@ -29,12 +44,17 @@ export const changedElsewhereNotice = 'The gateway settings of the node were cha
  * would then refuse the node. So the node's state is read again just before the save, and the list is saved only while
  * the node uses the page's challenge
  * @param {string} challenge - the challenge the page holds
- * @param {{challenge: string}|null} [reloaded] - the node's state as readGatewaysState gives it, read just before the
- * save; null when it could not be read
+ * @param {{challenge: string, signedOnly: (boolean|undefined)}|null} [reloaded] - the node's state as readGatewaysState
+ * gives it, read just before the save; null when it could not be read
+ * @param {boolean} [signedOnly] - the flag the save carries; undefined when the page computed none. A save without one
+ * is refused when the node reports a flag now
  * @return {boolean}
  */
-export function maySaveList(challenge, reloaded) {
-    return !!reloaded && reloaded.challenge === challenge
+export function maySaveList(challenge, reloaded, signedOnly) {
+    if (!reloaded || reloaded.challenge !== challenge)
+        return false
+    //a node that reports the flag now, which the page did not know when it computed the save, would have its flag cleared
+    return !(typeof reloaded.signedOnly === 'boolean' && typeof signedOnly !== 'boolean')
 }
 
 /**

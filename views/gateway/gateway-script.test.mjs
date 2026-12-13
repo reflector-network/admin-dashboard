@@ -7,7 +7,7 @@ const base = {keys: [key], port: '8080'}
 const lines = script => script.split('\n').map(line => line.trim())
 
 test('the script names a gateway version, so what a new gateway runs does not depend on the day it is created', () => {
-    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.1.0')
+    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.2.0')
     const script = formatCloudInit(base)
     assert.ok(script.startsWith('#cloud-config\n'))
     assert.ok(script.trimEnd().endsWith(` -e GATEWAY_VALIDATION_KEY=${key} ${gatewayImage}`))
@@ -48,7 +48,7 @@ test('two keys are passed together while a key is being changed', () => {
 
 test('the script has no signature setting: a new gateway takes signed requests only', () => {
     const script = formatCloudInit({keys: ['a2V5'], port: '8080', requireSignature: true})
-    assert.ok(script.includes('-e GATEWAY_VALIDATION_KEY=a2V5 reflectornet/reflector-gateway:v1.1.0'))
+    assert.ok(script.includes('-e GATEWAY_VALIDATION_KEY=a2V5 reflectornet/reflector-gateway:v1.2.0'))
     assert.equal(script.includes('GATEWAY_REQUIRE_SIGNATURE'), false)
 })
 
