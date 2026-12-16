@@ -1,13 +1,34 @@
-import React, {useCallback, useEffect, useState} from 'react'
+import React, {useCallback, useEffect, useRef, useState} from 'react'
 import {navigation} from '@stellar-expert/ui-framework'
 import {Button, CodeBlock, UtcTimestamp} from '@stellar-expert/ui-framework'
-import {getCurrentConfig, postApi} from '../../api/interface'
+import {postApi} from '../../api/interface'
 import clientStatus from '../../state/client-status'
 import invocationFormatter from '../util/invocation-formatter'
+import {computeConfigHash} from '../util/config-identity.mjs'
+import ConfigDiffView from './config-diff-view'
 import DialogView from './dialog-view'
-import {buildVoteBody, readVotePanels} from './update-vote-state.mjs'
+import useVoteChecks from './use-vote-checks'
+import {buildVoteBody, readPanelView, readVotePanels} from './update-vote-state.mjs'
+import {canVote, configOf, initialGateState, nextPanelGate, showLatest} from './review-gate.mjs'
 
-const configRefreshInterval = 30//30 seconds
+const kinds = ['current', 'update']
+
+const panelTitle = {
+    current: 'Current cluster configuration needs your approval',
+    update: 'Node configuration update request'
+}
+
+const noticeText = {
+    changed: 'This proposal changed since you opened it',
+    gone: 'This proposal is no longer open: it was withdrawn, rejected or applied'
+}
+
+const checkingText = 'The page is checking the latest votes; try again in a moment.'
+
+const noticeButton = {
+    changed: 'Show the new proposal',
+    gone: 'Close'
+}
 
 const ownVoteText = {
     update: {
@@ -17,6 +38,12 @@ const ownVoteText = {
     current: {
         rejected: 'You rejected this config'
     }
+}
+
+//shown when a majority of the current config's node set has not approved it
+const warningText = {
+    current: 'A majority of this config\'s node set has not approved it. This is normal for a while after a node set change; otherwise do not approve it. Check every change below before you approve.',
+    update: 'The current config is not approved by a majority of its node set, so this update cannot be voted on here.'
 }
 
 const acceptedText = {
@@ -29,59 +56,157 @@ function VoteAction({panel, action, onAction}) {
     return <Button className="button-clear" onClick={run}>{action.label}</Button>
 }
 
-function VotePanel({panel, onAction, onShowConfig}) {
-    const showConfig = useCallback(() => onShowConfig(panel), [panel, onShowConfig])
-    const isUpdate = panel.kind === 'update'
+function PanelSection({index, section, onDrawn}) {
+    const reportDrawn = useCallback(isDrawn => onDrawn(index, isDrawn), [index, onDrawn])
+    const note = section.note || (section.approvedAt !== null ?
+        <>You approved the earlier config on <UtcTimestamp date={section.approvedAt}/></> :
+        null)
+    return <div className="space">
+        <div><strong>{section.title}</strong></div>
+        <ConfigDiffView before={section.before} after={section.after} note={note} emptyText={section.emptyText} onReady={reportDrawn}/>
+    </div>
+}
+
+//drawn only while the checks of one copy are ready, so its sections keep their content while it is shown
+function PanelChecks({panel, checks, canAct, onAction}) {
+    const view = readPanelView(panel, checks)
+    const [drawn, setDrawn] = useState([])
+    const setSectionDrawn = useCallback((index, isDrawn) => setDrawn(prev => {
+        if (prev[index] === isDrawn)
+            return prev
+        const next = prev.slice()
+        next[index] = isDrawn
+        return next
+    }), [])
+    //an action signs a vote, so it is offered only once every difference in the panel is drawn
+    const allDrawn = view.sections.every((section, i) => drawn[i] === true)
+    return <>
+        {!!view.warning && <div className="space color-danger">{warningText[panel.kind]}</div>}
+        <div className="micro-space text-small dimmed">{view.approvalText}</div>
+        {view.sections.map((section, i) => <PanelSection key={section.title} index={i} section={section} onDrawn={setSectionDrawn}/>)}
+        {!!canAct && !!allDrawn && view.actions.length > 0 && <div className="request-notification space">
+            <div>
+                {view.actions.map(action => <VoteAction key={action.label} panel={panel} action={action} onAction={onAction}/>)}
+            </div>
+        </div>}
+    </>
+}
+
+function GateNotice({kind, notice, onAcknowledge}) {
+    const acknowledge = useCallback(() => onAcknowledge(kind), [kind, onAcknowledge])
+    return <div className="space">
+        <div className="color-danger">{noticeText[notice]}</div>
+        <div className="space">
+            <Button className="button-clear" onClick={acknowledge}>{noticeButton[notice]}</Button>
+        </div>
+    </div>
+}
+
+function VotePanel({kind, panel, gate, copyHash, checks, onAction, onShowConfig, onAcknowledge}) {
+    const showConfig = useCallback(() => onShowConfig(kind), [kind, onShowConfig])
+    const isUpdate = kind === 'update'
+    let checked
+    if (gate.notice) {
+        checked = <GateNotice kind={kind} notice={gate.notice} onAcknowledge={onAcknowledge}/>
+    } else if (checks.error !== null) {
+        checked = <div className="space color-danger text-small">
+            The config could not be checked, so it cannot be signed here. Reload the page to try again.
+            <div className="dimmed">{checks.error}</div>
+        </div>
+    } else if (!checks.ready) {
+        checked = <div className="space dimmed text-small">Checking the config…</div>
+    } else {
+        checked = <PanelChecks key={gate.shownHash} panel={panel} checks={checks} canAct={canVote(gate, copyHash)} onAction={onAction}/>
+    }
     return <>
         <div className="segment warning">
-            <div className="request-notification row row-center">
-                <div className="column column-66">
-                    <h3>{panel.title} <a className="icon-open-new-window" onClick={showConfig}/></h3>
-                    <div className="dimmed">
-                        {isUpdate ? (panel.update.description || 'Without description') : null}
-                        <div className="text-tiny micro-space">
-                            {panel.statusText}
-                            {!!panel.ownVote && <>. {ownVoteText[panel.kind][panel.ownVote]}</>}
-                        </div>
-                        {isUpdate ? <div className="text-tiny micro-space">
-                            Expiration date:&nbsp;
-                            <UtcTimestamp date={panel.update.expirationDate}/>
-                        </div> : null}
-                    </div>
+            <h3>{panelTitle[kind]} {!!panel && <a className="icon-open-new-window" onClick={showConfig}/>}</h3>
+            {!!panel && <div className="dimmed">
+                {isUpdate ? (panel.update.description || 'Without description') : null}
+                <div className="text-tiny micro-space">
+                    {panel.statusText}
+                    {!!panel.ownVote && <>. {ownVoteText[kind][panel.ownVote]}</>}
                 </div>
-                <div className="column column-33">
-                    {panel.actions.map(action => <VoteAction key={action.label} panel={panel} action={action} onAction={onAction}/>)}
-                </div>
-            </div>
+                {isUpdate ? <div className="text-tiny micro-space">
+                    Expiration date:&nbsp;
+                    <UtcTimestamp date={panel.update.expirationDate}/>
+                </div> : null}
+            </div>}
+            {checked}
         </div>
         <div className="space"/>
     </>
 }
 
-export default function UpdateRequestVotingView({configuration}) {
-    const [actualConfig, setActualConfig] = useState(configuration)
-    const [shownPanel, setShownPanel] = useState(null)
-    const [confirming, setConfirming] = useState(null)
-    const panels = readVotePanels(actualConfig, clientStatus.clientPublicKey)
-    const readonlyConfigProperties = invocationFormatter(shownPanel?.update?.config || {}, 1)
+function ConfigHashView({config}) {
+    const [hash, setHash] = useState(null)
 
     useEffect(() => {
-        setActualConfig(configuration)
-        const refreshConfig = setInterval(() => {
-            getCurrentConfig()
-                .then(res => {
-                    if (res.error)
-                        throw new Error(res.error)
-                    setActualConfig(res)
-                })
-                .catch(error => console.error(error))
-        }, configRefreshInterval * 1000)
-        return () => clearInterval(refreshConfig)
-    }, [configuration])
+        let cancelled = false
+        setHash(null)
+        computeConfigHash(config)
+            .then(value => {
+                if (!cancelled)
+                    setHash(value)
+            })
+            .catch(e => {
+                console.error(e)
+                if (!cancelled)
+                    setHash('(the hash could not be computed)')
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [config])
 
-    //a vote on an update that is already scheduled carries its stored timestamp, which the envelope keeps
-    const vote = useCallback(async (panel, reject) => {
-        const signature = await clientStatus.createSignature(panel.update.config, reject)
+    return <div className="space text-small">
+        Hash: <span style={{fontFamily: 'monospace', wordBreak: 'break-all'}}>{hash ?? '…'}</span>
+    </div>
+}
+
+//the page's copy is the only one: the panels, their votes and the file dialog all read from it
+export default function UpdateRequestVotingView({configuration}) {
+    const [gates, setGates] = useState({current: initialGateState, update: initialGateState})
+    const [shownKind, setShownKind] = useState(null)
+    const [confirming, setConfirming] = useState(null)
+    const publicKey = clientStatus.clientPublicKey
+    const panels = readVotePanels(configuration, publicKey)
+    const checks = useVoteChecks(configuration, publicKey)
+
+    //a hash is the page's own hash of this copy, known once the hook has computed it
+    const hasPanel = {
+        current: panels.some(panel => panel.kind === 'current'),
+        update: panels.some(panel => panel.kind === 'update')
+    }
+    const copyHashes = {current: checks.hashes.current, update: checks.hashes.pending}
+    const gateNow = {
+        current: checks.hashesReady ? nextPanelGate('current', gates.current, copyHashes.current, hasPanel.current) : gates.current,
+        update: checks.hashesReady ? nextPanelGate('update', gates.update, copyHashes.update, hasPanel.update) : gates.update
+    }
+    //what a click reads: the copy, its hashes and the gates as drawn now
+    const latest = useRef(null)
+    latest.current = {configuration, publicKey, copyHashes, gateNow, settled: checks.settled}
+
+    useEffect(() => {
+        setGates(prev => (prev.current === gateNow.current && prev.update === gateNow.update) ? prev : gateNow)
+        //eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [gateNow.current, gateNow.update])
+
+    //a vote signs the config the panel shows, read from the copy at the click, or nothing
+    const vote = useCallback(async (kind, reject) => {
+        const {configuration: copy, publicKey: key, copyHashes: hashes, gateNow: gate, settled} = latest.current
+        const envelope = configOf(copy, kind)
+        const panel = readVotePanels(copy, key).find(p => p.kind === kind)
+        //the checks must be complete for this exact copy
+        if (!settled) {
+            notify({type: 'error', message: noticeText[gate[kind].notice] || checkingText})
+            return
+        }
+        if (!envelope || !panel || panel.update !== envelope || !canVote(gate[kind], hashes[kind])) {
+            notify({type: 'error', message: noticeText[gate[kind].notice] || checkingText})
+            return
+        }
+        const signature = await clientStatus.createSignature(envelope.config, reject)
 
         postApi('config', buildVoteBody(panel, signature))
             .then(res => {
@@ -89,61 +214,93 @@ export default function UpdateRequestVotingView({configuration}) {
                     throw new Error(res.error)
                 //reload configuration after update
                 navigation.updateQuery({reload: 1})
-                notify({type: 'success', message: acceptedText[panel.kind]})
+                notify({type: 'success', message: acceptedText[kind]})
             })
             .catch(error => notify({type: 'error', message: error?.message || 'Failed to vote'}))
     }, [])
 
     const runAction = useCallback((panel, action) => {
         if (action.confirm)
-            return setConfirming({panel, action})
-        vote(panel, action.reject)
+            return setConfirming({kind: panel.kind, action})
+        vote(panel.kind, action.reject)
     }, [vote])
 
     const confirmAction = useCallback(() => {
-        const {panel, action} = confirming
+        const {kind, action} = confirming
         setConfirming(null)
-        vote(panel, action.reject)
+        vote(kind, action.reject)
     }, [confirming, vote])
 
     const cancelAction = useCallback(() => setConfirming(null), [])
 
-    const closeConfig = useCallback(() => setShownPanel(null), [])
+    const acknowledge = useCallback(kind => setGates(prev => {
+        const base = latest.current.gateNow
+        return {...prev, [kind]: showLatest(base[kind])}
+    }), [])
+
+    const closeConfig = useCallback(() => setShownKind(null), [])
 
     const showChanges = useCallback(() => {
         navigation.navigate('/?section=upgrade')
-        setShownPanel(null)
+        setShownKind(null)
     }, [])
 
-    if (!panels.length)
+    //a dialog of a proposal that changed is closed; the panel says why
+    const confirmingNotice = confirming ? gateNow[confirming.kind].notice : null
+    const shownNotice = shownKind ? gateNow[shownKind].notice : null
+    useEffect(() => {
+        if (confirmingNotice)
+            setConfirming(null)
+    }, [confirmingNotice])
+    useEffect(() => {
+        if (shownNotice)
+            setShownKind(null)
+    }, [shownNotice])
+
+    //a withdrawn proposal keeps its panel for the notice
+    const shownKinds = kinds.filter(kind => panels.some(panel => panel.kind === kind) || gateNow[kind].notice === 'gone')
+    if (!shownKinds.length)
         return <></>
 
+    const shownConfig = shownKind && !shownNotice ? configOf(configuration, shownKind)?.config : null
+    const readonlyConfigProperties = invocationFormatter(shownConfig || {}, 1)
+    const confirmed = confirming && !confirmingNotice ? confirming : null
+
     return <>
-        {panels.map(panel => <VotePanel key={panel.kind} panel={panel} onAction={runAction} onShowConfig={setShownPanel}/>)}
-        <DialogView dialogOpen={!!confirming} smaller>
-            <h3>{confirming?.action.label} the update</h3>
+        {shownKinds.map(kind => <VotePanel key={kind}
+                                           kind={kind}
+                                           panel={panels.find(panel => panel.kind === kind)}
+                                           gate={gateNow[kind]}
+                                           copyHash={copyHashes[kind]}
+                                           checks={checks}
+                                           onAction={runAction}
+                                           onShowConfig={setShownKind}
+                                           onAcknowledge={acknowledge}/>)}
+        <DialogView dialogOpen={!!confirmed} smaller>
+            <h3>{confirmed?.action.label} the update</h3>
             <hr className="flare"/>
-            <div className="space">{confirming?.action.confirm}</div>
+            <div className="space">{confirmed?.action.confirm}</div>
             <div className="row space">
                 <div className="column column-50">
-                    <Button block onClick={confirmAction}>{confirming?.action.label}</Button>
+                    <Button block onClick={confirmAction}>{confirmed?.action.label}</Button>
                 </div>
                 <div className="column column-50">
                     <Button block outline onClick={cancelAction}>Cancel</Button>
                 </div>
             </div>
         </DialogView>
-        <DialogView dialogOpen={!!shownPanel}>
+        <DialogView dialogOpen={!!shownConfig}>
             <div>
                 <h3>Quorum configuration file</h3>
                 <hr className="flare"/>
+                {!!shownConfig && <ConfigHashView config={shownConfig}/>}
                 <div className="space">
                     <CodeBlock className="result" style={{height: '50vh'}} lang="js">{readonlyConfigProperties}</CodeBlock>
                 </div>
             </div>
             <div className="row space">
                 <div className="column column-25 column-offset-50">
-                    {(shownPanel?.kind === 'update' && !!actualConfig.currentConfig && !!actualConfig.pendingConfig) &&
+                    {(shownKind === 'update' && !!configOf(configuration, 'current') && !!configOf(configuration, 'update')) &&
                         <Button block onClick={showChanges}>View changes</Button>}
                 </div>
                 <div className="column column-25">

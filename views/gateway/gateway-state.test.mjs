@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {challengeTexts} from './challenge-form.mjs'
 import {readGatewaysState, readGatewaysFailure, describeUnusable, maySaveList, changedElsewhereNotice, gatewaysBody} from './gateway-state.mjs'
 
 test('the flag is read only when the node answers with a boolean', () => {
@@ -34,8 +35,13 @@ test('no gateways configured is an empty, usable list', () => {
 
 test('only a successful answer with neither a challenge nor a gateway means the node has no configuration', () => {
     assert.equal(readGatewaysState({}).noConfig, true)
-    assert.equal(readGatewaysState({urls: [], challenge: ''}).noConfig, true)
-    assert.equal(readGatewaysState({urls: ['http://203.0.114.7:8080']}).noConfig, false)
+})
+
+test('a challenge that is not text is a failed load', () => {
+    for (const challenge of [{}, 5, null, ''])
+        assert.throws(() => readGatewaysState({urls: [], challenge}), {message: challengeTexts.notText})
+    assert.throws(() => readGatewaysState({urls: ['http://203.0.114.7:8080'], challenge: null}), {message: challengeTexts.notText})
+    assert.throws(() => readGatewaysState({urls: ['http://203.0.114.7:8080']}), {message: challengeTexts.notText})
 })
 
 test('a failed load carries the server reason and is not a missing configuration', () => {

@@ -1,3 +1,5 @@
+import {challengeTexts, isSignableChallenge} from './challenge-form.mjs'
+
 //The text put in front of the gateway challenge to get key 2. The node derives its key 2 with the same label, so the
 //two have to stay equal
 export const signingLabel = 'gateway-signing:'
@@ -10,9 +12,11 @@ export const signingLabel = 'gateway-signing:'
  * @param {string} challenge - the node's gateway challenge
  * @param {function(string): Promise<string>} signData - signs a text with the wallet; answers the signature in hex
  * @return {Promise<{validationKey: string, signingKey: string}>} both keys in base64; rejects when the wallet refuses
- * either signature
+ * either signature, and before the wallet is asked when the challenge is not in a form the node or this page makes
  */
 export async function deriveGatewayKeys(challenge, signData) {
+    if (!isSignableChallenge(challenge))
+        throw new Error(challengeTexts.refused)
     const validationKey = toBase64(await signData(challenge))
     const signingKey = toBase64(await signData(signingLabel + challenge))
     return {validationKey, signingKey}

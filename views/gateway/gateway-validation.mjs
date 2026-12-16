@@ -1,5 +1,53 @@
 import {minNodeVersion} from './node-version.mjs'
 
+export const duplicateGatewayText = 'Gateway with the same address has been already registered'
+
+/**
+ * Reads the address of a gateway typed as an IP and a port
+ * @param {string} ip - the IPv4 address as typed
+ * @param {string} port - the port as typed
+ * @return {{url: string}|{refusal: string}}
+ */
+export function readGatewayAddress(ip, port) {
+    const ipParts = ip.split('.').map(p => parseInt(p, 10))
+    if (ipParts.length !== 4 || ipParts.some(p => isNaN(p) || p < 0 || p > 255))
+        return {refusal: 'Invalid IP address'}
+    const parsedPort = parseInt(port, 10)
+    if (!parsedPort || parsedPort < 1 || parsedPort > 65535)
+        return {refusal: 'Invalid server port number'}
+    return {url: `http://${ip}:${port}`}
+}
+
+/**
+ * The check of the list a key change switches to: one request in the orchestrator's adding mode, which sends signed
+ * requests only and never key 1, so a gateway passes only when it takes a request signed with key 2. No cache is kept
+ * @param {function} post - sends the urls, the keys and the adding flag to the orchestrator's validate-gateways route
+ * @param {string[]} gateways - the addresses to check
+ * @param {{validationKey: string, signingKey: string}} keys - the keys of the next challenge
+ * @return {Promise<{statuses: Object<string, string>, kinds: Object<string, ('new'|'old'|null)>, failed: boolean}>}
+ */
+export async function checkSwitchList(post, gateways, keys) {
+    const statuses = {}
+    const kinds = {}
+    if (!gateways.length)
+        return {statuses, kinds, failed: false}
+    try {
+        const answer = await post(gateways, keys, true)
+        for (const [gateway, result] of Object.entries(answer)) {
+            statuses[gateway] = result.error ? `${result.status} (${result.error})` : result.status
+            kinds[gateway] = result.kind === 'new' || result.kind === 'old' ? result.kind : null
+        }
+        return {statuses, kinds, failed: false}
+    } catch (e) {
+        console.error(e)
+        for (const gateway of gateways) {
+            statuses[gateway] = `unknown (${e?.message || 'validation request failed'})`
+            kinds[gateway] = null
+        }
+        return {statuses, kinds, failed: true}
+    }
+}
+
 /**
  * Builds the gateway validation used by the gateway list. A gateway that validated as healthy is remembered for the
  * rest of the session, by both keys and its url, and is not probed again: every probe hands the keys to the

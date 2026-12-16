@@ -4,6 +4,7 @@ import {normalizeDate} from '@stellar-expert/formatter'
 import {navigation} from '@stellar-expert/ui-framework'
 import {postApi} from '../../../api/interface'
 import clientStatus from '../../../state/client-status'
+import ConfigDiffView from '../../components/config-diff-view'
 
 export const minDateUpdate = trimIsoDateSeconds(new Date().getTime() + 30 * 60 * 1000)
 export const maxDateUpdate = trimIsoDateSeconds(new Date().getTime() + 10 * 24 * 60 * 60 * 1000)
@@ -21,13 +22,14 @@ export function validateTimestamp({timestamp, expirationDate, ...settings}) {
     return true
 }
 
-export default function ActionConfirmationFormView({settings, timeframe, toggleShowForm}) {
+export default function ActionConfirmationFormView({settings, currentConfig, timeframe, toggleShowForm}) {
     const [changedSettings, setChangedSettings] = useState(settings)
     const [isOpenTimestamp, setIsOpenTimestamp] = useState(false)
     const [isOpenMinDate, setIsOpenMinDate] = useState(false)
     const [isReady, setIsReady] = useState(false)
     const [allowEarlySubmission, setAllowEarlySubmission] = useState(false)
     const [inProgress, setInProgress] = useState(false)
+    const [isDiffReady, setIsDiffReady] = useState(false)
 
     const toggleAllowEarlySubmission = useCallback(() => setAllowEarlySubmission(prev => !prev), [])
     const toggleTimestamp = useCallback(() => setIsOpenTimestamp(prev => !prev), [])
@@ -112,6 +114,7 @@ export default function ActionConfirmationFormView({settings, timeframe, toggleS
     }, [allowEarlySubmission, changedSettings, toggleShowForm])
 
     return <>
+        {!!currentConfig && <ConfigDiffView before={currentConfig} after={changedSettings.config} onReady={setIsDiffReady}/>}
         <div className="space">
             <div>Scheduled</div>
             <span className="dimmed text-tiny">Planned quorum update timestamp (UTC). The update will be applied at this time if
@@ -157,7 +160,7 @@ export default function ActionConfirmationFormView({settings, timeframe, toggleS
         </div>
         <div className="row">
             <div className="column column-25 column-offset-50">
-                <Button block disabled={!isReady || inProgress} onClick={confirmUpdates}>Confirm</Button>
+                <Button block disabled={!isReady || inProgress || (!!currentConfig && !isDiffReady)} onClick={confirmUpdates}>Confirm</Button>
             </div>
             <div className="column column-25">
                 <Button block outline onClick={toggleShowForm}>Cancel</Button>

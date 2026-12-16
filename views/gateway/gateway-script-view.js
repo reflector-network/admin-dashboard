@@ -4,8 +4,8 @@ import {formatCloudInit} from './gateway-script.mjs'
 
 /**
  * The cloud-init script for a gateway, with the fields it is built from
- * @param {{keys: string[], port: string, onPortChange: function}} props - the validation key (or the new and the old
- * one while a key is being changed) and the port to publish
+ * @param {{keys: string[], port: string, onPortChange: function}} props - the one key the gateway takes, in an array
+ * of one, and the port to publish
  */
 export default function GatewayScriptView({keys, port, onPortChange}) {
     const cloudInit = formatCloudInit({keys, port})

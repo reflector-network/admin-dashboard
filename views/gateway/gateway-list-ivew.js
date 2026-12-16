@@ -5,17 +5,19 @@ import {signData} from '../../providers/albedo-provider'
 import clientStatus from '../../state/client-status'
 import AddGatewayView from './add-gateway-view'
 import ChangeKeyView from './change-key-view'
-import {checkGateways, decideGatewayToAdd} from './gateway-validator'
+import {checkGateways, checkGatewaysForSwitch, decideGatewayToAdd} from './gateway-validator'
 import {deriveGatewayKeys} from './gateway-keys.mjs'
+import {challengeTexts, isSignableChallenge, makeChallenge, readUploadedGateways} from './challenge-form.mjs'
 import {describeReplacement, listWithGateway, listWithoutGateway} from './gateway-validation.mjs'
 import {isCheckPending, readListKind, readSwitch, shownSwitchValue, signedOnlyTexts} from './signed-only.mjs'
-import {decideSwitchSave, flagForCheckedList, flagForListSave, runCheck} from './signed-only-save.mjs'
+import {decideSwitchSave, flagForCheckedList, flagForListSave} from './signed-only-save.mjs'
 import {changedElsewhereNotice} from './gateway-state.mjs'
 import SignedOnlySwitchView from './signed-only-switch-view'
 import {
-    describeSwitchRefusal,
     endKeyChange,
     isListFrozen,
+    checkSwitch,
+    describeRefusedAdvice,
     keyChangeTexts,
     readKeyChange,
     showKeyChange,
@@ -33,8 +35,8 @@ import {
 /**
  * The node's gateway list, with the script and the form that add a gateway, and the change of the gateway key
  * @param {{gateways: string[], challenge: string, signedOnly: (boolean|undefined), updateGateways: function(string[], boolean),
- * changeChallenge: function(string, boolean): Promise, reloadGateways: function, loadConfig: function, firstSetup: boolean, alwaysReveal: boolean}} props - changeChallenge:
- * switches the node to another challenge with the same list, given by the main gateway page only; signedOnly: the node's
+ * changeChallenge: function(string, boolean, string[], string=): Promise, reloadGateways: function, loadConfig: function, firstSetup: boolean, alwaysReveal: boolean}} props - changeChallenge:
+ * switches the node to another challenge with the list it is given and shows the optional notice after it (the key change text by default), given by the main gateway page only; signedOnly: the node's
  * flag, undefined for a node that does not report it, which then gets no switch and no flag; reloadGateways: reads
  * the node's gateway state again and shows it, given by the main gateway page only; firstSetup: the list of the first
  * setup, where the node may not be in the cluster config yet; its script says which node version its gateways need, and
@@ -69,15 +71,18 @@ export default function GatewayListView({
     const latest = useRef({})
     latest.current = {gateways, challenge, keys, updateGateways, signedOnly, mounted: true}
     const offer = useGatewayOffer(mainPage)
+    //a challenge in a form the node and this page do not make: nothing is signed from it, so there are no keys, no
+    //statuses and no change of the list
+    const refused = typeof challenge === 'string' && !!challenge && !isSignableChallenge(challenge)
 
-    const keyChangeState = {mainPage, gateways, keys, offer, checking, open: !!nextChallenge}
+    const keyChangeState = {mainPage, gateways, offer, checking, open: !!nextChallenge, refused}
     //while a key change is open no gateway is added or removed, until it is cancelled or the switch is saved and the
     //list loaded again
     const frozen = isListFrozen(keyChangeState)
     const known = typeof signedOnly === 'boolean'
     const listKind = readListKind(gateways, kinds)
     //the switch waits for the first result of the check on view for the list that is shown
-    const switchState = mainPage ?
+    const switchState = mainPage && !refused ?
         readSwitch({
             nodeValue: signedOnly,
             gateways,
@@ -98,7 +103,7 @@ export default function GatewayListView({
 
     useEffect(() => {
         setKeys(null)
-        if (!challenge)
+        if (!challenge || refused)
             return
         //keys that arrive after the challenge changed belong to the old challenge and are dropped
         let current = true
@@ -114,7 +119,7 @@ export default function GatewayListView({
         return () => {
             current = false
         }
-    }, [challenge])
+    }, [challenge, refused])
 
     useEffect(() => {
         //a key change that was started and not finished is picked up again after a reload
@@ -131,29 +136,54 @@ export default function GatewayListView({
             reloadGateways()
     }, [reloadGateways])
     //the change stays open, and the list frozen, until the switch is saved and the list loaded again; a refused or
-    //failed switch leaves it open and stored. The list is checked again, fresh, at the switch: an outdated gateway is
-    //replaced first, so the node is not switched while the list holds one. The same check gives the flag of the save for a
-    //node whose flag is off; with the flag on, the check only decides that refusal and the save carries true
-    const applyChange = useCallback(async newChallenge => {
-        //only a node that reports the flag gets the fresh check; any other node is checked as before
-        const {statuses, kinds: freshKinds, failed} = await runCheck(checkGateways, gateways, keys, {fresh: known})
-        if (latest.current.mounted) {
-            //a failed request shows its reason next to each gateway; a check that gave nothing leaves what is shown
-            if (Object.keys(statuses).length)
-                setGatewaysStatus(statuses)
-            if (!failed)
-                setKinds(freshKinds)
+    //failed switch leaves it open and stored. The list is checked fresh at the switch with the keys of the next
+    //challenge, the ones the node uses from then on: every gateway has to take them. The same check gives the flag of
+    //the save for a node whose flag is off; with the flag on, the save carries true. The statuses of this check are not
+    //shown on the page: they were made with keys the node does not use yet
+    const applyChange = useCallback(async (newChallenge, newKeys, urls) => {
+        const outcome = await checkSwitch({
+            check: checkGatewaysForSwitch,
+            gateways: urls,
+            nextKeys: newKeys,
+            shown: shownValue,
+            known,
+            nodeValue: signedOnly
+        })
+        if (outcome.refusal) {
+            notify({type: 'error', message: outcome.refusal})
+            throw new Error(outcome.refusal)
         }
-        const refusal = describeSwitchRefusal(gateways, statuses)
-        if (refusal) {
-            notify({type: 'error', message: refusal})
-            throw new Error(refusal)
-        }
-        await changeChallenge(newChallenge, flagForCheckedList({gateways, kinds: freshKinds, shown: shownValue, known, nodeValue: signedOnly}))
+        await changeChallenge(newChallenge, outcome.signedOnly, urls)
         endKeyChange(localStorage)
         if (latest.current.mounted)
             setNextChallenge(null)
-    }, [changeChallenge, gateways, keys, shownValue, known, signedOnly])
+    }, [changeChallenge, shownValue, known, signedOnly])
+
+    //a node whose challenge the page does not sign and whose list is empty has no gateway to create again: one save of
+    //the empty list with a new challenge. The lock is the one of an add or a remove
+    const makeNewChallenge = useCallback(() => {
+        confirm(challengeTexts.confirmNewChallenge)
+            .then(async () => {
+                if (checkRunning.current)
+                    return
+                checkRunning.current = true
+                setChecking(true)
+                try {
+                    //a failure was shown by changeChallenge
+                    await changeChallenge(makeChallenge(), flagForCheckedList({
+                        gateways: [],
+                        kinds: {},
+                        shown: shownValue,
+                        known,
+                        nodeValue: signedOnly
+                    }), [], challengeTexts.newChallengeSaved).catch(() => null)
+                } finally {
+                    checkRunning.current = false
+                    if (latest.current.mounted)
+                        setChecking(false)
+                }
+            }, () => null)
+    }, [changeChallenge, shownValue, known, signedOnly])
 
     const finishEditing = useCallback(() => setShowEditor(false), [])
     //the list is locked, like for an add, from the end of the confirm until the save is done: the fresh check of the
@@ -331,7 +361,12 @@ export default function GatewayListView({
         return <div className="loader"/>
 
     let adding
-    if (frozen) {
+    if (refused) {
+        adding = <div className="segment warning space text-small">
+            <div>{challengeTexts.refused}</div>
+            <div>{describeRefusedAdvice({offer, gateways, frozen})}</div>
+        </div>
+    } else if (frozen) {
         adding = <div className="space dimmed text-small">{keyChangeTexts.frozenList}</div>
     } else if (offer === 'waiting') {
         //the main page offers no script while the node's version is not known, and keeps asking for it
@@ -351,10 +386,13 @@ export default function GatewayListView({
     let keyChange = null
     const keyChangeShown = showKeyChange(keyChangeState)
     if (keyChangeShown === 'change') {
-        keyChange = <ChangeKeyView key={nextChallenge} nextChallenge={nextChallenge} keys={keys} checking={checking}
+        keyChange = <ChangeKeyView key={nextChallenge} nextChallenge={nextChallenge} challenge={challenge} gateways={gateways}
+                                   checking={checking}
                                    onApply={applyChange} onCancel={cancelChange}/>
     } else if (keyChangeShown === 'link') {
         keyChange = <div className="space"><a href="#" className="icon-key" onClick={startChange}>Change gateway key</a></div>
+    } else if (keyChangeShown === 'newChallenge') {
+        keyChange = <div className="space"><a href="#" className="icon-key" onClick={makeNewChallenge}>{challengeTexts.newChallengeLink}</a></div>
     }
 
     return <>
@@ -363,8 +401,8 @@ export default function GatewayListView({
             (checking ? null : <GatewayConfigLoader loadConfig={loadConfig}/>) :
             <ul className="space">
                 {gateways.map(gateway =>
-                    <GatewayRecord key={gateway} gateway={gateway} onRemove={checking || frozen ? null : removeGateway}
-                                   offer={offer} status={gatewaysStatus[gateway]} alwaysReveal={alwaysReveal}
+                    <GatewayRecord key={gateway} gateway={gateway} onRemove={checking || frozen || refused ? null : removeGateway}
+                                   offer={offer} status={refused ? undefined : gatewaysStatus[gateway]} alwaysReveal={alwaysReveal}
                                    removing={removing === gateway}/>)}
             </ul>}
         <hr className="space"/>
@@ -440,16 +478,12 @@ function GatewayConfigLoader({loadConfig}) {
     const parse = useCallback(e => {
         const fileReader = new FileReader()
         fileReader.onload = e => {
-            try {
-                const {urls, challenge} = JSON.parse(e.target.result)
-                if (typeof challenge !== 'string' || !challenge.length)
-                    return notify({type: 'warning', message: 'Invalid challenge'})
-                if (!(urls instanceof Array) || !urls.length)
-                    notify({type: 'warning', message: 'The file doesn\'t contain gateway URLs'})
-                loadConfig({gateways: urls, challenge})
-            } catch (e) {
-                notify({type: 'warning', message: 'Invalid file format'})
-            }
+            const upload = readUploadedGateways(e.target.result)
+            if (upload.refusal)
+                return notify({type: 'warning', message: upload.refusal})
+            if (upload.warning)
+                notify({type: 'warning', message: upload.warning})
+            loadConfig({gateways: upload.gateways, challenge: upload.challenge})
         }
         fileReader.readAsText(e.target.files[0], 'UTF-8')
     }, [])

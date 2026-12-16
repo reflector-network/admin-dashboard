@@ -1,5 +1,5 @@
 import {postApi} from '../../api/interface'
-import {createGatewayValidation, decideGatewayToAdd as decide} from './gateway-validation.mjs'
+import {checkSwitchList, createGatewayValidation, decideGatewayToAdd as decide} from './gateway-validation.mjs'
 
 const post = (urls, {validationKey, signingKey}, adding = false) =>
     postApi('validate-gateways', adding ? {urls, validationKey, signingKey, adding} : {urls, validationKey, signingKey})
@@ -36,3 +36,12 @@ export const checkGateways = validation.checkGateways
  * operator confirms to add it
  */
 export const decideGatewayToAdd = (gateway, keys, firstSetup) => decide(post, gateway, keys, firstSetup)
+
+/**
+ * Checks the addresses a key change switches to with the keys of the next challenge, in one request in the adding mode
+ * (signed requests only, never key 1), without the memory of healthy gateways
+ * @param {string[]} gateways - the addresses to check
+ * @param {{validationKey: string, signingKey: string}} keys - the keys of the next challenge
+ * @return {Promise<{statuses: Object<string, string>, kinds: Object<string, 'new'|'old'|null>, failed: boolean}>}
+ */
+export const checkGatewaysForSwitch = (gateways, keys) => checkSwitchList(post, gateways, keys)

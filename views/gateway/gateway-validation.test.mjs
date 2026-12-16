@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createGatewayValidation, checkGatewayToAdd, decideGatewayToAdd, describeReplacement, listWithGateway, listWithoutGateway, unknownNodeRefusal} from './gateway-validation.mjs'
+import {createGatewayValidation, checkGatewayToAdd, decideGatewayToAdd, describeReplacement, listWithGateway, listWithoutGateway, unknownNodeRefusal, readGatewayAddress, checkSwitchList} from './gateway-validation.mjs'
 
 /**
  * @param {Object<string, {status: string, error: string}>|Error} answers - what the orchestrator reports per gateway,
@@ -264,4 +264,41 @@ test('the list without a gateway: first, middle, last, and the input is not chan
 test('the list without a gateway that is not in it, or from an empty list, is null', () => {
     assert.equal(listWithoutGateway([a, b], x), null)
     assert.equal(listWithoutGateway([], a), null)
+})
+
+test('readGatewayAddress reads an address or refuses it', () => {
+    assert.deepEqual(readGatewayAddress('203.0.114.7', '8080'), {url: 'http://203.0.114.7:8080'})
+    for (const [ip, port] of [['1.2.3', '8080'], ['1.2.3.256', '8080']])
+        assert.deepEqual(readGatewayAddress(ip, port), {refusal: 'Invalid IP address'})
+    for (const port of ['0', '65536'])
+        assert.deepEqual(readGatewayAddress('1.2.3.4', port), {refusal: 'Invalid server port number'})
+})
+
+test('checkSwitchList makes one adding-mode request and maps the answer', async () => {
+    const posted = []
+    const post = (urls, postedKeys, adding) => {
+        posted.push({urls, postedKeys, adding})
+        return Promise.resolve({[a]: {status: 'healthy', kind: 'new'}, [b]: {status: 'unreachable', error: 'down'}})
+    }
+    const result = await checkSwitchList(post, [a, b], keys)
+    assert.equal(posted.length, 1)
+    assert.equal(posted[0].adding, true)
+    assert.equal(posted[0].postedKeys, keys)
+    assert.deepEqual(result, {statuses: {[a]: 'healthy', [b]: 'unreachable (down)'}, kinds: {[a]: 'new', [b]: null}, failed: false})
+})
+
+test('checkSwitchList gives unknown for each gateway when the request fails, and posts nothing for an empty list', async () => {
+    const failing = () => Promise.reject(new Error('no route'))
+    assert.deepEqual(await checkSwitchList(failing, [a, b], keys), {
+        statuses: {[a]: 'unknown (no route)', [b]: 'unknown (no route)'},
+        kinds: {[a]: null, [b]: null},
+        failed: true
+    })
+    let calls = 0
+    const counting = () => {
+        calls++
+        return Promise.resolve({})
+    }
+    assert.deepEqual(await checkSwitchList(counting, [], keys), {statuses: {}, kinds: {}, failed: false})
+    assert.equal(calls, 0)
 })

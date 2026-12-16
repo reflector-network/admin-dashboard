@@ -1,3 +1,5 @@
+import {challengeTexts} from './challenge-form.mjs'
+
 /**
  * Reads a node's GATEWAYS_GET answer. `unusable` means the node holds a gateway list and can use none of it: every entry
  * is refused, or its gateways.json could not be read. It then sends no webhooks and fetches no exchanges prices until the
@@ -7,16 +9,21 @@
  * @param {{urls: (string[]|null), challenge: string, unusable: boolean}} res - orchestrator response
  * the node's signedOnly flag is passed on only when it is a boolean; an older node has none, and then it is undefined
  * @return {{gateways: string[], challenge: string, unusable: boolean, noConfig: boolean, signedOnly: (boolean|undefined)}}
+ * @throws {Error} when the challenge is not a non-empty string, unless the answer has no challenge and no gateway
  */
 export function readGatewaysState(res) {
     const urls = Array.isArray(res?.urls) ? res.urls : []
     const gateways = urls.filter(url => typeof url === 'string' && url.length > 0)
     const hasChallenge = typeof res?.challenge === 'string' && res.challenge.length > 0
+    //an answer with a challenge that is not text is a failed load; only an answer with no challenge and no gateway is
+    //a node with nothing configured
+    if (!hasChallenge && !(res?.challenge === undefined && gateways.length === 0))
+        throw new Error(challengeTexts.notText)
     return {
         gateways,
         challenge: res?.challenge,
         unusable: res?.unusable === true,
-        noConfig: !hasChallenge && gateways.length === 0,
+        noConfig: !hasChallenge,
         signedOnly: typeof res?.signedOnly === 'boolean' ? res.signedOnly : undefined
     }
 }

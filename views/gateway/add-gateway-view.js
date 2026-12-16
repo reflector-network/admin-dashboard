@@ -1,6 +1,7 @@
 import React, {useCallback, useState} from 'react'
 import {Button} from '@stellar-expert/ui-framework'
 import GatewayScriptView from './gateway-script-view'
+import {duplicateGatewayText, readGatewayAddress} from './gateway-validation.mjs'
 
 /**
  * The script that creates a gateway, and the form that adds one
@@ -26,15 +27,12 @@ export default function AddGatewayView({keys, scriptNote, checking = false, addi
         //neither the button nor Enter starts a second check while one runs
         if (checking)
             return
-        const ipParts = ip.split('.').map(p => parseInt(p, 10))
-        if (ipParts.length !== 4 || ipParts.some(p => isNaN(p) || p < 0 || p > 255))
-            return notify({type: 'warning', message: 'Invalid IP address'})
-        const parsedPort = parseInt(port, 10)
-        if (!parsedPort || parsedPort < 1 || parsedPort > 65535)
-            return notify({type: 'warning', message: 'Invalid server port number'})
-        const newGatewayAddress = `http://${ip}:${port}`
+        const address = readGatewayAddress(ip, port)
+        if (address.refusal)
+            return notify({type: 'warning', message: address.refusal})
+        const newGatewayAddress = address.url
         if (gateways.includes(newGatewayAddress))
-            return notify({type: 'warning', message: 'Gateway with the same address has been already registered'})
+            return notify({type: 'warning', message: duplicateGatewayText})
 
         onAdd(newGatewayAddress)
     }
