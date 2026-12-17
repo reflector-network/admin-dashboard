@@ -80,6 +80,25 @@ export function buildDiffRows(beforeText, afterText, context = 3) {
 }
 
 /**
+ * The rows to draw: every line when all are shown, otherwise the rows without their folded unchanged lines, which leave
+ * no row in their place
+ * @param {Array} rows - rows of buildDiffRows
+ * @param {Boolean} showAll - whether the folded unchanged lines are shown
+ * @return {Array<Object>} rows of kind 'line' only
+ */
+export function visibleDiffRows(rows, showAll) {
+    return rows.flatMap(row => (row.kind === 'fold' ? (showAll ? row.lines : []) : [row]))
+}
+
+/**
+ * @param {Array} rows - rows of buildDiffRows
+ * @return {Boolean} whether any unchanged lines are folded, so there is something to show or hide
+ */
+export function hasHiddenLines(rows) {
+    return rows.some(row => row.kind === 'fold')
+}
+
+/**
  * @param {{}} changed
  * @param {{}} current
  * @return {Boolean}

@@ -93,7 +93,7 @@ export default function DashboardPage() {
             </div>
             <div className="column column-75">
                 <div className="flex-column h-100">
-                    {!!configuration && <UpdateRequestVotingView configuration={configuration}/>}
+                    {!!configuration && <UpdateRequestVotingView configuration={configuration} place="banner"/>}
                     <SettingsSection configuration={configuration}/>
                 </div>
             </div>

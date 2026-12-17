@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react'
-import {buildDiffRows, configToDiffText} from '../util/config-diff.mjs'
+import {buildDiffRows, configToDiffText, hasHiddenLines, visibleDiffRows} from '../util/config-diff.mjs'
 import {computeConfigHash} from '../util/config-identity.mjs'
 import {toSortedJson} from '../util/sorted-json.mjs'
 
@@ -19,16 +19,6 @@ function LineRow({row}) {
     </div>
 }
 
-function FoldRow({row}) {
-    const [isOpen, setIsOpen] = useState(false)
-    const open = useCallback(() => setIsOpen(true), [])
-    if (isOpen)
-        return <>{row.lines.map((line, i) => <LineRow key={i} row={line}/>)}</>
-    return <div className="dimmed" style={{cursor: 'pointer', padding: '0.2em 0 0.2em 8.5em'}} onClick={open}>
-        … {row.count} unchanged lines
-    </div>
-}
-
 const hashStyle = {fontFamily: 'monospace', wordBreak: 'break-all'}
 
 /**
@@ -42,6 +32,9 @@ const hashStyle = {fontFamily: 'monospace', wordBreak: 'break-all'}
 export default function ConfigDiffView({before, after, note, emptyText = 'This proposal does not differ from the current config.', onReady}) {
     const [drawn, setDrawn] = useState(null)
     const [error, setError] = useState(null)
+    //unchanged lines start hidden, also for each new difference
+    const [showAll, setShowAll] = useState(false)
+    const toggleShowAll = useCallback(() => setShowAll(prev => !prev), [])
     const onReadyRef = useRef(onReady)
     onReadyRef.current = onReady
     //the forms change their config in place, so the object identity alone does not show a change
@@ -53,6 +46,7 @@ export default function ConfigDiffView({before, after, note, emptyText = 'This p
         //never keep an old difference on screen while the new one is built
         setDrawn(null)
         setError(null)
+        setShowAll(false)
         onReadyRef.current?.(false)
         const hasBefore = before !== null && before !== undefined
         Promise.all([
@@ -93,11 +87,12 @@ export default function ConfigDiffView({before, after, note, emptyText = 'This p
             from {beforeHash === null ? '(none)' : <span style={hashStyle}>{beforeHash}</span>} to <span style={hashStyle}>{afterHash}</span>
         </div>
         {!!note && <div className="text-small dimmed micro-space">{note}</div>}
+        {hasHiddenLines(rows) && <div className="micro-space">
+            <a className="text-small" onClick={toggleShowAll}>{showAll ? 'Hide unchanged lines' : 'Show all lines'}</a>
+        </div>}
         {rows.length ?
             <div style={{fontFamily: 'monospace', fontSize: '0.8em', overflowX: 'auto', border: '1px solid rgba(128, 128, 128, 0.3)'}}>
-                {rows.map((row, i) => row.kind === 'fold' ?
-                    <FoldRow key={i} row={row}/> :
-                    <LineRow key={i} row={row}/>)}
+                {visibleDiffRows(rows, showAll).map((row, i) => <LineRow key={i} row={row}/>)}
             </div> :
             <div className="dimmed text-small">{emptyText}</div>}
     </div>

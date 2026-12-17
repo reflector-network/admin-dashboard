@@ -26,7 +26,8 @@ function ownEntries(envelope, publicKey) {
  * vote panel is shown, again when the current config changes and when the key's own votes change, as after a vote
  * @param {object} configuration - GET /config response
  * @param {string} publicKey - the signed-in key
- * @return {{ready: boolean, settled: boolean, hashesReady: boolean, error: ?string, hashes: {current: ?string, pending: ?string}, current: ?object, lastApproved: ?object}}
+ * @return {{ready: boolean, settled: boolean, hashesReady: boolean, error: ?string, hashes: {current: ?string, pending: ?string},
+ * current: ?object, lastApproved: ?object, approvedCurrent: boolean, lastAppliedApproved: ?object}}
  * settled once the checks of this copy are done; hashesReady once its hashes are computed. A copy with the same hashes as
  * the last completed checks (only signatures or statuses changed) keeps showing those checks, ready but not settled, until
  * its own checks land; so does a copy whose hashes are not computed yet. Until then the values are null
@@ -106,6 +107,8 @@ export default function useVoteChecks(configuration, publicKey) {
         error,
         hashes: exactHashes ?? shown?.hashes ?? noHashes,
         current: shown?.checks.current ?? null,
-        lastApproved: shown?.checks.lastApproved ?? null
+        lastApproved: shown?.checks.lastApproved ?? null,
+        approvedCurrent: shown?.checks.approvedCurrent ?? false,
+        lastAppliedApproved: shown?.checks.lastAppliedApproved ?? null
     }
 }

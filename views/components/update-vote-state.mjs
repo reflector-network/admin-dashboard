@@ -1,4 +1,4 @@
-import {checkApprovals, findLastApprovedConfig} from '../util/config-identity.mjs'
+import {checkApprovals, findLastApprovedConfig, findOwnApproval} from '../util/config-identity.mjs'
 
 const openStatuses = {
     voting: 'Waiting for votes',
@@ -106,18 +106,67 @@ export function readVotePanels(configuration, publicKey) {
 }
 
 const noApprovalNote = 'No approval of yours among the last 500 records; the whole config is shown.'
+//the update panel's note when the operator has not approved the current config: under the own-approval rule their node
+//still runs the last config they approved that the cluster applied
+const nodeNote = 'You have not approved the cluster\'s current config, so your node still runs the last applied config you approved.'
+//statuses of a record that became the cluster's config
+const appliedStatuses = new Set(['applied', 'replaced'])
 
 function describeApprovals({approvals, majority}) {
     return `Valid approvals of the current config: ${approvals}; a majority of its node set is ${majority}.`
 }
 
 /**
+ * The panels a place on the page shows: the banner of the dashboard holds both, the pending update section only the
+ * update
+ * @param {'banner'|'section'} place - where the panels are drawn
+ * @return {string[]} panel kinds, in the order they are drawn
+ */
+export function panelKindsFor(place) {
+    return place === 'section' ? ['update'] : ['current', 'update']
+}
+
+/**
+ * Whether a panel at a place shows its checks, differences and actions. The update is checked and voted on only in the
+ * pending update section, so no place offers a vote on a config it does not draw; the banner shows it as a summary
+ * @param {'banner'|'section'} place - where the panel is drawn
+ * @param {'current'|'update'} kind - panel kind
+ * @return {boolean}
+ */
+export function showsChecks(place, kind) {
+    return place === 'section' ? kind === 'update' : kind === 'current'
+}
+
+/**
+ * Whether a place draws its panels in a frame with their own title: the banner does; the pending update section has
+ * a title and frame of its own, so it draws the update's content only
+ * @param {'banner'|'section'} place - where the panel is drawn
+ * @return {boolean}
+ */
+export function framesPanel(place) {
+    return place !== 'section'
+}
+
+/**
+ * Whether every section of a panel has its difference drawn. A section counts by its own title, so a section that is
+ * renamed, and drawn anew, does not inherit the drawn state of the one it replaces: the actions wait for its difference
+ * @param {{title: string}[]} sections - the panel's sections
+ * @param {Object<string, boolean>} drawn - title of a section to whether its difference is drawn
+ * @return {boolean}
+ */
+export function allSectionsDrawn(sections, drawn) {
+    return sections.every(section => drawn[section.title] === true)
+}
+
+/**
  * What a vote panel shows, from the page's own checks of the copy it was built from. When the current config is not
  * approved by a majority of its node set, both panels warn. The current-config panel keeps Approve: after a node set
  * change the current config is approved from this panel. The update panel offers no action, as every action on it signs
- * a vote
+ * a vote. The update panel shows one difference: from the current config when the operator approved it; otherwise from
+ * the last applied config they approved, which their node runs; from nothing when no such approval is known
  * @param {{kind: string, update: {config: {}}, currentConfig: {}, actions: object[]}} panel - a panel from readVotePanels
- * @param {{hashes: {current: ?string}, current: {passes: boolean}, lastApproved: ?{config: {}, hash: string, approvedAt: number}}} checks - from useVoteChecks, once ready
+ * @param {{hashes: {current: ?string}, current: {passes: boolean}, lastApproved: ?{config: {}, hash: string, approvedAt: number},
+ * approvedCurrent: boolean, lastAppliedApproved: ?{config: {}, hash: string, approvedAt: number}}} checks - from useVoteChecks, once ready
  * @return {{warning: boolean, actions: object[], approvalText: string, sections: {title: string, before: ?{}, after: {}, note: ?string, approvedAt: ?number, emptyText: ?string}[]}}
  */
 export function readPanelView(panel, checks) {
@@ -135,10 +184,21 @@ export function readPanelView(panel, checks) {
     let sections
     if (panel.kind === 'current') {
         sections = [sinceLastApproval('Changes since the config you last approved')]
-    } else {
+    } else if (checks.approvedCurrent) {
         sections = [{title: 'This update', before: current, after: panel.update.config, note: null, approvedAt: null}]
-        if (lastApproved?.hash !== checks.hashes.current)
-            sections.push(sinceLastApproval('Since your last approval'))
+    } else if (checks.lastAppliedApproved) {
+        //the operator's node runs the last applied config they approved, so the update is shown from there
+        const {lastAppliedApproved} = checks
+        sections = [{
+            title: 'This update, from the config your node runs',
+            before: lastAppliedApproved.config,
+            after: panel.update.config,
+            note: nodeNote,
+            approvedAt: lastAppliedApproved.approvedAt,
+            emptyText: 'This update does not differ from the config your node runs.'
+        }]
+    } else {
+        sections = [{title: 'This update', before: null, after: panel.update.config, note: noApprovalNote, approvedAt: null}]
     }
     const warning = checks.current.passes !== true
     return {
@@ -158,12 +218,16 @@ export function readPanelView(panel, checks) {
  * @param {{current: ?string, pending: ?string}} hashes - the page's own hashes of the copy
  * @param {object[]} records - the config history, newest first
  * @param {function(string, string, string): boolean} verify - (pubkey, payload hash hex, signature hex)
- * @return {Promise<{current: object, lastApproved: ?object}>}
+ * @return {Promise<{current: object, lastApproved: ?object, approvedCurrent: boolean, lastAppliedApproved: ?object}>}
  */
 export async function readVoteChecks(configuration, publicKey, hashes, records, verify) {
     const envelope = configuration?.currentConfig?.config
     const current = await checkApprovals(envelope?.config, envelope?.signatures, verify)
     const excludeHash = readVoteState(configuration, publicKey) ? hashes.pending : hashes.current
     const lastApproved = await findLastApprovedConfig(records, publicKey, excludeHash, verify)
-    return {current, lastApproved}
+    //whether the key validly approved the current config, and the newest config it approved that the cluster applied
+    const approvedCurrent = !!envelope && !!await findOwnApproval(envelope.config, envelope.signatures, publicKey, verify)
+    const appliedRecords = (records || []).filter(record => appliedStatuses.has(record?.status))
+    const lastAppliedApproved = await findLastApprovedConfig(appliedRecords, publicKey, null, verify)
+    return {current, lastApproved, approvedCurrent, lastAppliedApproved}
 }

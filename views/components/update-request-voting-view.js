@@ -8,10 +8,8 @@ import {computeConfigHash} from '../util/config-identity.mjs'
 import ConfigDiffView from './config-diff-view'
 import DialogView from './dialog-view'
 import useVoteChecks from './use-vote-checks'
-import {buildVoteBody, readPanelView, readVotePanels} from './update-vote-state.mjs'
+import {allSectionsDrawn, buildVoteBody, framesPanel, panelKindsFor, readPanelView, readVotePanels, showsChecks} from './update-vote-state.mjs'
 import {canVote, configOf, initialGateState, nextPanelGate, showLatest} from './review-gate.mjs'
-
-const kinds = ['current', 'update']
 
 const panelTitle = {
     current: 'Current cluster configuration needs your approval',
@@ -56,34 +54,32 @@ function VoteAction({panel, action, onAction}) {
     return <Button className="button-clear" onClick={run}>{action.label}</Button>
 }
 
-function PanelSection({index, section, onDrawn}) {
-    const reportDrawn = useCallback(isDrawn => onDrawn(index, isDrawn), [index, onDrawn])
-    const note = section.note || (section.approvedAt !== null ?
-        <>You approved the earlier config on <UtcTimestamp date={section.approvedAt}/></> :
-        null)
+function PanelSection({section, onDrawn, onTitleClick}) {
+    const reportDrawn = useCallback(isDrawn => onDrawn(section.title, isDrawn), [section.title, onDrawn])
+    const approvedAt = section.approvedAt !== null ?
+        <div>You approved the earlier config on <UtcTimestamp date={section.approvedAt}/></div> :
+        null
+    const note = (section.note || approvedAt) ? <>{section.note}{approvedAt}</> : null
     return <div className="space">
-        <div><strong>{section.title}</strong></div>
+        <div><strong>{onTitleClick ? <a onClick={onTitleClick}>{section.title}</a> : section.title}</strong></div>
         <ConfigDiffView before={section.before} after={section.after} note={note} emptyText={section.emptyText} onReady={reportDrawn}/>
     </div>
 }
 
 //drawn only while the checks of one copy are ready, so its sections keep their content while it is shown
-function PanelChecks({panel, checks, canAct, onAction}) {
+function PanelChecks({panel, checks, canAct, onAction, onTitleClick}) {
     const view = readPanelView(panel, checks)
-    const [drawn, setDrawn] = useState([])
-    const setSectionDrawn = useCallback((index, isDrawn) => setDrawn(prev => {
-        if (prev[index] === isDrawn)
-            return prev
-        const next = prev.slice()
-        next[index] = isDrawn
-        return next
-    }), [])
+    //by section title: a renamed section starts as not drawn
+    const [drawn, setDrawn] = useState({})
+    const setSectionDrawn = useCallback((title, isDrawn) =>
+        setDrawn(prev => (prev[title] === isDrawn ? prev : {...prev, [title]: isDrawn})), [])
     //an action signs a vote, so it is offered only once every difference in the panel is drawn
-    const allDrawn = view.sections.every((section, i) => drawn[i] === true)
+    const allDrawn = allSectionsDrawn(view.sections, drawn)
     return <>
         {!!view.warning && <div className="space color-danger">{warningText[panel.kind]}</div>}
         <div className="micro-space text-small dimmed">{view.approvalText}</div>
-        {view.sections.map((section, i) => <PanelSection key={section.title} index={i} section={section} onDrawn={setSectionDrawn}/>)}
+        {view.sections.map(section =>
+            <PanelSection key={section.title} section={section} onDrawn={setSectionDrawn} onTitleClick={onTitleClick}/>)}
         {!!canAct && !!allDrawn && view.actions.length > 0 && <div className="request-notification space">
             <div>
                 {view.actions.map(action => <VoteAction key={action.label} panel={panel} action={action} onAction={onAction}/>)}
@@ -102,11 +98,15 @@ function GateNotice({kind, notice, onAcknowledge}) {
     </div>
 }
 
-function VotePanel({kind, panel, gate, copyHash, checks, onAction, onShowConfig, onAcknowledge}) {
+function VotePanel({place, kind, panel, gate, copyHash, checks, onAction, onShowConfig, onAcknowledge}) {
     const showConfig = useCallback(() => onShowConfig(kind), [kind, onShowConfig])
+    const openSection = useCallback(() => navigation.navigate('/?section=upgrade'), [])
     const isUpdate = kind === 'update'
     let checked
-    if (gate.notice) {
+    if (!showsChecks(place, kind)) {
+        //the banner's summary: the update is checked, drawn and voted on in the pending update section only
+        checked = <div className="space"><a onClick={openSection}>Open the pending update</a></div>
+    } else if (gate.notice) {
         checked = <GateNotice kind={kind} notice={gate.notice} onAcknowledge={onAcknowledge}/>
     } else if (checks.error !== null) {
         checked = <div className="space color-danger text-small">
@@ -116,22 +116,31 @@ function VotePanel({kind, panel, gate, copyHash, checks, onAction, onShowConfig,
     } else if (!checks.ready) {
         checked = <div className="space dimmed text-small">Checking the config…</div>
     } else {
-        checked = <PanelChecks key={gate.shownHash} panel={panel} checks={checks} canAct={canVote(gate, copyHash)} onAction={onAction}/>
+        //without the panel's own title, the section title opens the config file, as the title's icon does in the banner
+        checked = <PanelChecks key={gate.shownHash} panel={panel} checks={checks} canAct={canVote(gate, copyHash)} onAction={onAction}
+                               onTitleClick={framesPanel(place) ? null : showConfig}/>
     }
+    const details = !!panel && <div className="dimmed">
+        {isUpdate ? (panel.update.description || 'Without description') : null}
+        <div className="text-tiny micro-space">
+            {panel.statusText}
+            {!!panel.ownVote && <>. {ownVoteText[kind][panel.ownVote]}</>}
+        </div>
+        {isUpdate ? <div className="text-tiny micro-space">
+            Expiration date:&nbsp;
+            <UtcTimestamp date={panel.update.expirationDate}/>
+        </div> : null}
+    </div>
+    //inside the pending update section, which has its own frame and title
+    if (!framesPanel(place))
+        return <div>
+            {details}
+            {checked}
+        </div>
     return <>
         <div className="segment warning">
             <h3>{panelTitle[kind]} {!!panel && <a className="icon-open-new-window" onClick={showConfig}/>}</h3>
-            {!!panel && <div className="dimmed">
-                {isUpdate ? (panel.update.description || 'Without description') : null}
-                <div className="text-tiny micro-space">
-                    {panel.statusText}
-                    {!!panel.ownVote && <>. {ownVoteText[kind][panel.ownVote]}</>}
-                </div>
-                {isUpdate ? <div className="text-tiny micro-space">
-                    Expiration date:&nbsp;
-                    <UtcTimestamp date={panel.update.expirationDate}/>
-                </div> : null}
-            </div>}
+            {details}
             {checked}
         </div>
         <div className="space"/>
@@ -165,7 +174,7 @@ function ConfigHashView({config}) {
 }
 
 //the page's copy is the only one: the panels, their votes and the file dialog all read from it
-export default function UpdateRequestVotingView({configuration}) {
+export default function UpdateRequestVotingView({configuration, place = 'banner'}) {
     const [gates, setGates] = useState({current: initialGateState, update: initialGateState})
     const [shownKind, setShownKind] = useState(null)
     const [confirming, setConfirming] = useState(null)
@@ -257,8 +266,9 @@ export default function UpdateRequestVotingView({configuration}) {
             setShownKind(null)
     }, [shownNotice])
 
-    //a withdrawn proposal keeps its panel for the notice
-    const shownKinds = kinds.filter(kind => panels.some(panel => panel.kind === kind) || gateNow[kind].notice === 'gone')
+    //a withdrawn proposal keeps its panel for the notice where the panel is checked; a summary shows only an open one
+    const shownKinds = panelKindsFor(place).filter(kind => panels.some(panel => panel.kind === kind) ||
+        (gateNow[kind].notice === 'gone' && showsChecks(place, kind)))
     if (!shownKinds.length)
         return <></>
 
@@ -268,6 +278,7 @@ export default function UpdateRequestVotingView({configuration}) {
 
     return <>
         {shownKinds.map(kind => <VotePanel key={kind}
+                                           place={place}
                                            kind={kind}
                                            panel={panels.find(panel => panel.kind === kind)}
                                            gate={gateNow[kind]}

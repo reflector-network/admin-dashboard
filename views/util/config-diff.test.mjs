@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {buildDiffRows, configToDiffText, hasConfigChanges} from './config-diff.mjs'
+import {buildDiffRows, configToDiffText, hasConfigChanges, hasHiddenLines, visibleDiffRows} from './config-diff.mjs'
 
 const keyA = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 const keyB = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
@@ -190,4 +190,31 @@ test('a value with HTML comes through as plain text', async () => {
         c.systemAccount = '<script>alert(1)</script>'
     })
     assert.ok(added(rows).some(r => r.text.includes('<script>alert(1)</script>')))
+})
+
+test('hidden unchanged lines leave no row; showing all gives every line in order', async () => {
+    const before = await configToDiffText({a: Array.from({length: 40}, (_, i) => i)})
+    const after = await configToDiffText({a: Array.from({length: 40}, (_, i) => (i === 20 ? 'x' : i))})
+    const rows = buildDiffRows(before, after)
+    const hidden = visibleDiffRows(rows, false)
+    assert.ok(hidden.every(row => row.kind === 'line'))
+    assert.equal(hidden.length, rows.filter(row => row.kind === 'line').length)
+    const all = visibleDiffRows(rows, true)
+    assert.ok(all.every(row => row.kind === 'line'))
+    assert.equal(all.length, hidden.length + rows.filter(r => r.kind === 'fold').reduce((s, f) => s + f.count, 0))
+    const newNumbers = all.map(row => row.newNo).filter(n => n !== null)
+    assert.deepEqual(newNumbers, [...newNumbers].sort((a, b) => a - b))
+})
+
+test('a diff with nothing to hide has no hidden lines', async () => {
+    assert.equal(hasHiddenLines([]), false)
+    const rows = buildDiffRows(await configToDiffText({a: 1}), await configToDiffText({a: 2}))
+    assert.equal(hasHiddenLines(rows), false)
+    assert.deepEqual(visibleDiffRows(rows, false), rows)
+})
+
+test('a diff with folded lines has hidden lines', async () => {
+    const before = await configToDiffText({a: Array.from({length: 40}, (_, i) => i)})
+    const after = await configToDiffText({a: Array.from({length: 40}, (_, i) => (i === 20 ? 'x' : i))})
+    assert.equal(hasHiddenLines(buildDiffRows(before, after)), true)
 })

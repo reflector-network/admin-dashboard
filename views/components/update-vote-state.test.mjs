@@ -3,12 +3,16 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {computeConfigurationHashes, computeSignaturePayloadHash} from '../util/config-identity.mjs'
 import {
+    allSectionsDrawn,
     buildVoteBody,
+    framesPanel,
+    panelKindsFor,
     readCurrentApprovalState,
     readPanelView,
     readVoteChecks,
     readVotePanels,
-    readVoteState
+    readVoteState,
+    showsChecks
 } from './update-vote-state.mjs'
 
 const {Keypair} = createRequire(import.meta.url)('@stellar/stellar-sdk')
@@ -175,8 +179,10 @@ const failing = {approvals: 1, majority: 2, passes: false}
 const hashes = {current: 'c'.repeat(64), pending: 'd'.repeat(64)}
 const lastIsCurrent = {config: currentConfig, hash: hashes.current, approvedAt: 1765880000000}
 const lastIsOlder = {config: olderConfig, hash: 'e'.repeat(64), approvedAt: 1765800000000}
-const checksWith = (current, lastApproved = null) => ({ready: true, hashes, current, lastApproved})
+const checksWith = (current, lastApproved = null, own = {}) =>
+    ({ready: true, hashes, current, lastApproved, approvedCurrent: false, lastAppliedApproved: null, ...own})
 const noApprovalNote = 'No approval of yours among the last 500 records; the whole config is shown.'
+const nodeNote = 'You have not approved the cluster\'s current config, so your node still runs the last applied config you approved.'
 
 test('when the current config is not approved by a majority of its node set, both panels warn; the current panel keeps Approve and the update panel offers nothing', () => {
     const [current, update] = bothPanels()
@@ -206,29 +212,42 @@ test('when the current config is approved by a majority, the panel offers its ac
 
 test('the update panel shows only "This update" when the operator last approved the current config', () => {
     const [, update] = bothPanels()
-    const {sections} = readPanelView(update, checksWith(passing, lastIsCurrent))
+    const own = {approvedCurrent: true, lastAppliedApproved: lastIsCurrent}
+    const {sections} = readPanelView(update, checksWith(passing, lastIsCurrent, own))
     assert.equal(sections.length, 1)
     assert.equal(sections[0].title, 'This update')
     assert.equal(sections[0].before, currentConfig)
     assert.equal(sections[0].after, pendingConfig)
 })
 
-test('the update panel also shows the change since the operator\'s last approval when that is not the current config', () => {
+test('an operator who has not approved the current config sees the update from the last applied config they approved', () => {
     const [, update] = bothPanels()
-    const older = readPanelView(update, checksWith(passing, lastIsOlder)).sections
-    assert.deepEqual(older.map(section => section.title), ['This update', 'Since your last approval'])
-    assert.equal(older[1].before, olderConfig)
-    assert.equal(older[1].after, currentConfig)
-    assert.equal(older[1].note, null)
-    assert.equal(older[1].emptyText, 'The current config does not differ from the config you approved last.')
-    assert.equal(older[0].emptyText, undefined)
-    assert.equal(older[1].approvedAt, lastIsOlder.approvedAt)
+    const own = {approvedCurrent: false, lastAppliedApproved: lastIsOlder}
+    const behind = readPanelView(update, checksWith(passing, lastIsOlder, own)).sections
+    assert.equal(behind.length, 1)
+    assert.equal(behind[0].title, 'This update, from the config your node runs')
+    assert.equal(behind[0].before, olderConfig)
+    assert.equal(behind[0].after, pendingConfig)
+    assert.equal(behind[0].note, nodeNote)
+    assert.equal(behind[0].approvedAt, lastIsOlder.approvedAt)
+    assert.equal(behind[0].emptyText, 'This update does not differ from the config your node runs.')
 
-    const none = readPanelView(update, checksWith(passing, null)).sections
-    assert.deepEqual(none.map(section => section.title), ['This update', 'Since your last approval'])
-    assert.equal(none[1].before, null)
-    assert.equal(none[1].note, noApprovalNote)
-    assert.equal(none[1].approvedAt, null)
+    const none = readPanelView(update, checksWith(passing, null, {approvedCurrent: false, lastAppliedApproved: null})).sections
+    assert.equal(none.length, 1)
+    assert.equal(none[0].title, 'This update')
+    assert.equal(none[0].before, null)
+    assert.equal(none[0].after, pendingConfig)
+    assert.equal(none[0].note, noApprovalNote)
+})
+
+test('an operator who approved the current config sees the update from it, even when their last approval is a proposal that never landed', () => {
+    const [, update] = bothPanels()
+    const neverLanded = {config: olderConfig, hash: 'e'.repeat(64), approvedAt: 1765890000000}
+    const {sections} = readPanelView(update, checksWith(passing, neverLanded, {approvedCurrent: true, lastAppliedApproved: lastIsCurrent}))
+    assert.equal(sections.length, 1)
+    assert.equal(sections[0].title, 'This update')
+    assert.equal(sections[0].before, currentConfig)
+    assert.equal(sections[0].note, null)
 })
 
 test('the current-config panel shows the change from the config the operator approved last, or the whole config with the reason', () => {
@@ -296,13 +315,14 @@ test('an operator who approved the open update gets the change since the current
     assert.equal(checks.current.passes, true)
     assert.equal(checks.lastApproved.hash, copyHashes.current)
     assert.equal(checks.lastApproved.approvedAt, 200)
+    assert.equal(checks.approvedCurrent, true)
 
     const panels = readVotePanels(configuration, operator.publicKey())
     assert.deepEqual(panels.map(panel => panel.kind), ['update'])
     assert.deepEqual(readPanelView(panels[0], {ready: true, hashes: copyHashes, ...checks}).sections.map(section => section.title), ['This update'])
 })
 
-test('an operator who has not approved the current config gets both changes on the update panel', async () => {
+test('an operator who has not approved the current config sees the update from the config they approved last', async () => {
     const operator = Keypair.random()
     const members = [operator, Keypair.random(), Keypair.random()]
     const older = realConfig(members, 0)
@@ -322,12 +342,15 @@ test('an operator who has not approved the current config gets both changes on t
     const copyHashes = await computeConfigurationHashes(configuration)
     const checks = await readVoteChecks(configuration, operator.publicKey(), copyHashes, records, verify)
     assert.equal(checks.lastApproved.config, older)
+    assert.equal(checks.approvedCurrent, false)
+    assert.equal(checks.lastAppliedApproved.config, older)
 
     const panels = readVotePanels(configuration, operator.publicKey())
     assert.deepEqual(panels.map(panel => panel.kind), ['current', 'update'])
     const view = readPanelView(panels[1], {ready: true, hashes: copyHashes, ...checks})
-    assert.deepEqual(view.sections.map(section => section.title), ['This update', 'Since your last approval'])
-    assert.equal(view.sections[1].before, older)
+    assert.deepEqual(view.sections.map(section => section.title), ['This update, from the config your node runs'])
+    assert.equal(view.sections[0].before, older)
+    assert.equal(view.sections[0].after, pending)
     assert.equal(readPanelView(panels[0], {ready: true, hashes: copyHashes, ...checks}).sections[0].before, older)
 })
 
@@ -377,4 +400,58 @@ test('a current config without a majority of valid approvals fails the check: th
     const updateView = readPanelView(updatePanel, {ready: true, hashes: copyHashes, ...checks})
     assert.equal(updateView.warning, true)
     assert.deepEqual(updateView.actions, [])
+})
+
+test('only the pending update section offers checks and votes on the update; the banner offers them on the current config', () => {
+    assert.deepEqual(panelKindsFor('banner'), ['current', 'update'])
+    assert.deepEqual(panelKindsFor('section'), ['update'])
+    assert.equal(showsChecks('banner', 'current'), true)
+    assert.equal(showsChecks('banner', 'update'), false)
+    assert.equal(showsChecks('section', 'update'), true)
+    assert.equal(showsChecks('section', 'current'), false)
+})
+
+test('the banner frames its panels; the pending update section draws the update without a frame or a title of its own', () => {
+    assert.equal(framesPanel('banner'), true)
+    assert.equal(framesPanel('section'), false)
+})
+
+test('a section counts as drawn only under its own title, so a renamed section hides the actions until its diff is drawn', () => {
+    const renamed = [{title: 'This update'}]
+    assert.equal(allSectionsDrawn(renamed, {'This update, from the config you approved last': true}), false)
+    assert.equal(allSectionsDrawn(renamed, {'This update': true}), true)
+    assert.equal(allSectionsDrawn(renamed, {'This update': false}), false)
+    assert.equal(allSectionsDrawn([{title: 'a'}, {title: 'b'}], {a: true}), false)
+    assert.equal(allSectionsDrawn([], {}), true)
+})
+
+test('an operator who approved the current config and then a proposal that was rejected sees the update from the current config', async () => {
+    const operator = Keypair.random()
+    const members = [operator, Keypair.random(), Keypair.random()]
+    const current = realConfig(members, 1)
+    const rejected = realConfig(members, 2)
+    const pending = realConfig(members, 3)
+    const currentSignatures = [await sign(members[1], current, 100), await sign(operator, current, 110)]
+    const rejectedSignatures = [await sign(operator, rejected, 150)]
+    const configuration = {
+        currentConfig: {config: {status: 'applied', config: current, signatures: currentSignatures}},
+        pendingConfig: {config: {status: 'voting', config: pending, signatures: [await sign(members[1], pending, 300)]}}
+    }
+    const records = [
+        {config: pending, signatures: configuration.pendingConfig.config.signatures, status: 'voting'},
+        {config: rejected, signatures: rejectedSignatures, status: 'rejected'},
+        {config: current, signatures: currentSignatures, status: 'applied'}
+    ]
+    const copyHashes = await computeConfigurationHashes(configuration)
+    const checks = await readVoteChecks(configuration, operator.publicKey(), copyHashes, records, verify)
+    assert.equal(checks.lastApproved.config, rejected)
+    assert.equal(checks.approvedCurrent, true)
+    assert.equal(checks.lastAppliedApproved.config, current)
+
+    const panels = readVotePanels(configuration, operator.publicKey())
+    assert.deepEqual(panels.map(panel => panel.kind), ['update'])
+    const view = readPanelView(panels[0], {ready: true, hashes: copyHashes, ...checks})
+    assert.deepEqual(view.sections.map(section => section.title), ['This update'])
+    assert.equal(view.sections[0].before, current)
+    assert.equal(view.sections[0].note, null)
 })
