@@ -7,11 +7,19 @@ const base = {keys: [key], port: '8080'}
 const lines = script => script.split('\n').map(line => line.trim())
 
 test('the script names a gateway version, so what a new gateway runs does not depend on the day it is created', () => {
-    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.1.0')
+    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.2.1')
     const script = formatCloudInit(base)
     assert.ok(script.startsWith('#cloud-config\n'))
-    assert.ok(script.trimEnd().endsWith(` -e GATEWAY_VALIDATION_KEY=${key} ${gatewayImage}`))
+    assert.ok(script.trimEnd().endsWith(` -e GATEWAY_SIGNING_KEY=${key} ${gatewayImage}`))
     assert.doesNotMatch(script, /:latest/)
+})
+
+test('the script starts the gateway with GATEWAY_SIGNING_KEY and image v1.2.1', () => {
+    const script = formatCloudInit(base)
+    assert.ok(script.trimEnd().endsWith(` -e GATEWAY_SIGNING_KEY=${key} reflectornet/reflector-gateway:v1.2.1`))
+    //the old name is written in two parts so that no text of the dashboard holds it
+    assert.equal(script.includes('GATEWAY_' + 'VALIDATION_KEY'), false)
+    assert.equal(gatewayImage, 'reflectornet/reflector-gateway:v1.2.1')
 })
 
 test('the published port is open to any address, as it was: a node can move, and its gateways are not set up again', () => {
@@ -41,14 +49,13 @@ test('the container restarts by itself, keeps bounded logs and runs with no priv
         assert.ok(run.includes(` ${option} `), option)
 })
 
-test('two keys are passed together while a key is being changed', () => {
-    const script = formatCloudInit({...base, keys: ['bmV3LWtleQ==', key]})
-    assert.match(script, / -e GATEWAY_VALIDATION_KEY=bmV3LWtleQ==,c2lnbmF0dXJlK29mL3RoZStjaGFsbGVuZ2U9PQ== /)
+test('a script with two keys is not made: each gateway holds one key', () => {
+    assert.equal(formatCloudInit({keys: ['a2V5', 'b2xk'], port: '8080'}), null)
 })
 
 test('the script has no signature setting: a new gateway takes signed requests only', () => {
     const script = formatCloudInit({keys: ['a2V5'], port: '8080', requireSignature: true})
-    assert.ok(script.includes('-e GATEWAY_VALIDATION_KEY=a2V5 reflectornet/reflector-gateway:v1.1.0'))
+    assert.ok(script.includes('-e GATEWAY_SIGNING_KEY=a2V5 reflectornet/reflector-gateway:v1.2.1'))
     assert.equal(script.includes('GATEWAY_REQUIRE_SIGNATURE'), false)
 })
 

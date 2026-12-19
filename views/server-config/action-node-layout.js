@@ -4,7 +4,7 @@ import DialogView from '../components/dialog-view'
 import ActionConfirmationFormView from './changes/action-form-confirmation-view'
 import ConfigLayout from './config-layout'
 
-export default function ActionNodeLayout({settings, title, timeframe, isValid, description, children}) {
+export default function ActionNodeLayout({settings, currentConfig, title, timeframe, isValid, description, children}) {
     const [isOpen, setIsOpen] = useState(false)
 
     const toggleShowForm = useCallback(() => setIsOpen(prev => !prev), [])
@@ -15,7 +15,7 @@ export default function ActionNodeLayout({settings, title, timeframe, isValid, d
         {!!isValid && <DialogView dialogOpen={isOpen}>
             <h2>Schedule configuration update</h2>
             <hr className="flare"/>
-            <ActionConfirmationFormView settings={settings} timeframe={timeframe} toggleShowForm={toggleShowForm}/>
+            <ActionConfirmationFormView settings={settings} currentConfig={currentConfig} timeframe={timeframe} toggleShowForm={toggleShowForm}/>
         </DialogView>}
     </ConfigLayout>
 }

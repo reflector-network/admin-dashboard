@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createGatewayValidation, checkGatewayToAdd, decideGatewayToAdd, describeReplacement, listWithGateway, unknownNodeRefusal} from './gateway-validation.mjs'
+import {createGatewayValidation, checkGatewayToAdd, decideGatewayToAdd, describeReplacement, listWithGateway, listWithoutGateway, unknownNodeRefusal, readGatewayAddress, checkSwitchList} from './gateway-validation.mjs'
 
 /**
  * @param {Object<string, {status: string, error: string}>|Error} answers - what the orchestrator reports per gateway,
@@ -16,16 +16,17 @@ function setup(answers) {
             throw answers
         return Object.fromEntries(urls.map(url => [url, answers[url]]))
     }
-    return {validate: createGatewayValidation(post), posted}
+    const {validateGateways, checkGateways} = createGatewayValidation(post)
+    return {validate: validateGateways, check: checkGateways, posted}
 }
 
 const a = 'http://203.0.114.1:8080'
 const b = 'http://203.0.114.2:8080'
 const keys = {validationKey: 'k1', signingKey: 'k2'}
-const outdatedError = 'Gateway runs 1.0.7; 1.1.0 or later is needed. Create it again with the current script of the admin dashboard'
+const outdatedError = 'Gateway runs 1.0.7; 1.2.0 or later is needed. Create it again with the current script of the admin dashboard'
 
 test('a gateway that validated as healthy is not probed again, so its keys are not sent again', async () => {
-    const {validate, posted} = setup({[a]: {status: 'healthy', version: '1.1.0'}, [b]: {status: 'unreachable', error: 'Gateway request timed out'}})
+    const {validate, posted} = setup({[a]: {status: 'healthy', version: '1.2.0'}, [b]: {status: 'unreachable', error: 'Gateway request timed out'}})
     assert.deepEqual(await validate([a, b], keys), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
     assert.deepEqual(await validate([a, b], keys), {[a]: 'healthy', [b]: 'unreachable (Gateway request timed out)'})
     //the list is checked as it is, not as gateways about to be added
@@ -66,6 +67,52 @@ test('a failed request reports its reason for every gateway it was for, and reme
     assert.equal(posted.length, 2)
 })
 
+test('the kind of each gateway is new, old, or null when the orchestrator could not tell', async () => {
+    const {check} = setup({
+        [a]: {status: 'healthy', kind: 'new'},
+        [b]: {status: 'outdated', kind: 'old'},
+        [x]: {status: 'unreachable'},
+        [y]: {status: 'unreachable', kind: 'newer'}
+    })
+    const {statuses, kinds} = await check([a, b, x, y], keys)
+    assert.deepEqual(kinds, {[a]: 'new', [b]: 'old', [x]: null, [y]: null})
+    assert.deepEqual(statuses, {[a]: 'healthy', [b]: 'outdated', [x]: 'unreachable', [y]: 'unreachable'})
+})
+
+test('a remembered gateway is new, and is not asked about', async () => {
+    const {check, posted} = setup({[a]: {status: 'healthy', kind: 'new'}})
+    await check([a], keys)
+    assert.deepEqual(await check([a], keys), {statuses: {[a]: 'healthy'}, kinds: {[a]: 'new'}, failed: false})
+    assert.equal(posted.length, 1)
+})
+
+test('a fresh check asks about every gateway, also a remembered one', async () => {
+    const {check, posted} = setup({[a]: {status: 'healthy', kind: 'new'}, [b]: {status: 'outdated', kind: 'old'}})
+    await check([a], keys)
+    const result = await check([a, b], keys, {fresh: true})
+    assert.deepEqual(posted[1], {urls: [a, b], keys, adding: false})
+    assert.deepEqual(result.kinds, {[a]: 'new', [b]: 'old'})
+})
+
+test('a gateway that a fresh check finds outdated is forgotten and asked again by the next plain check', async () => {
+    const answers = {[a]: {status: 'healthy', kind: 'new'}}
+    const {check, posted} = setup(answers)
+    await check([a], keys)
+    answers[a] = {status: 'outdated', kind: 'old'}
+    assert.equal((await check([a], keys, {fresh: true})).statuses[a], 'outdated')
+    answers[a] = {status: 'healthy', kind: 'new'}
+    assert.equal((await check([a], keys)).statuses[a], 'healthy')
+    assert.equal(posted.length, 3)
+})
+
+test('a failed request gives unknown and null kinds, also for a fresh check, and says it failed', async t => {
+    t.mock.method(console, 'error', () => {})
+    const {check} = setup(new Error('boom'))
+    const expected = {statuses: {[a]: 'unknown (boom)'}, kinds: {[a]: null}, failed: true}
+    assert.deepEqual(await check([a], keys), expected)
+    assert.deepEqual(await check([a], keys, {fresh: true}), expected)
+})
+
 /**
  * @param {{status: string, error: string}|Error} answer - what the orchestrator reports for the gateway, or how it fails
  * @return {function} the orchestrator call
@@ -90,7 +137,7 @@ test('both keys go to the orchestrator, and adding is flagged', async () => {
 })
 
 test('a gateway that is not healthy is not added, and the reason is the orchestrator\'s', async () => {
-    const refused = 'Gateway did not take a signed request: it is older than 1.1.0, the key is wrong, or its clock is more than 2 minutes off'
+    const refused = 'Gateway did not take a signed request: it is older than 1.2.0, the key is wrong, or its clock is more than 2 minutes off'
     assert.equal(await checkGatewayToAdd(orchestrator({status: 'unreachable', error: refused}), a, keys), refused)
     assert.equal(await checkGatewayToAdd(orchestrator({status: 'outdated', version: '1.0.7', error: outdatedError}), a, keys), outdatedError)
     assert.equal(await checkGatewayToAdd(orchestrator({status: 'alive'}), a, keys), 'The gateway is alive, not healthy')
@@ -121,7 +168,7 @@ test('the refusal of a key the orchestrator does not know is its 401 text, whole
 })
 
 test('a healthy gateway is added after the usual question, in the first setup and on the gateway page', async () => {
-    const healthy = orchestrator({status: 'healthy', version: '1.1.0'})
+    const healthy = orchestrator({status: 'healthy', version: '1.2.0'})
     assert.deepEqual(await decideGatewayToAdd(healthy, a, keys), {question: `Add ${a} to the gateway list?`})
     assert.deepEqual(await decideGatewayToAdd(healthy, a, keys, true), {question: `Add ${a} to the gateway list?`})
 })
@@ -136,7 +183,7 @@ test('on the gateway page, a check that could not be made blocks', async () => {
 })
 
 test('in the first setup every other outcome blocks as on the gateway page', async () => {
-    const refused = 'Gateway did not take a signed request: it is older than 1.1.0, the key is wrong, or its clock is more than 2 minutes off'
+    const refused = 'Gateway did not take a signed request: it is older than 1.2.0, the key is wrong, or its clock is more than 2 minutes off'
     const blocked = [
         //the node is older than 0.14.0
         [new Error(oldNode), oldNode],
@@ -198,4 +245,60 @@ test('while the node\'s version is not known an outdated gateway gets no advice 
     //the replacement runs the script of a new gateway, which a node below 0.14.0 cannot use
     assert.equal(describeReplacement(`outdated (${outdatedError})`, 'waiting'), null)
     assert.equal(describeReplacement('outdated', 'waiting'), null)
+})
+
+test('an answer of the orchestrator is not a failed check, whatever it says of the gateways', async () => {
+    const {check} = setup({[a]: {status: 'unreachable'}})
+    assert.equal((await check([a], keys)).failed, false)
+    assert.equal((await check([a], keys, {fresh: true})).failed, false)
+})
+
+test('the list without a gateway: first, middle, last, and the input is not changed', () => {
+    const list = [a, b, x]
+    assert.deepEqual(listWithoutGateway(list, a), [b, x])
+    assert.deepEqual(listWithoutGateway(list, b), [a, x])
+    assert.deepEqual(listWithoutGateway(list, x), [a, b])
+    assert.deepEqual(list, [a, b, x])
+})
+
+test('the list without a gateway that is not in it, or from an empty list, is null', () => {
+    assert.equal(listWithoutGateway([a, b], x), null)
+    assert.equal(listWithoutGateway([], a), null)
+})
+
+test('readGatewayAddress reads an address or refuses it', () => {
+    assert.deepEqual(readGatewayAddress('203.0.114.7', '8080'), {url: 'http://203.0.114.7:8080'})
+    for (const [ip, port] of [['1.2.3', '8080'], ['1.2.3.256', '8080']])
+        assert.deepEqual(readGatewayAddress(ip, port), {refusal: 'Invalid IP address'})
+    for (const port of ['0', '65536'])
+        assert.deepEqual(readGatewayAddress('1.2.3.4', port), {refusal: 'Invalid server port number'})
+})
+
+test('checkSwitchList makes one adding-mode request and maps the answer', async () => {
+    const posted = []
+    const post = (urls, postedKeys, adding) => {
+        posted.push({urls, postedKeys, adding})
+        return Promise.resolve({[a]: {status: 'healthy', kind: 'new'}, [b]: {status: 'unreachable', error: 'down'}})
+    }
+    const result = await checkSwitchList(post, [a, b], keys)
+    assert.equal(posted.length, 1)
+    assert.equal(posted[0].adding, true)
+    assert.equal(posted[0].postedKeys, keys)
+    assert.deepEqual(result, {statuses: {[a]: 'healthy', [b]: 'unreachable (down)'}, kinds: {[a]: 'new', [b]: null}, failed: false})
+})
+
+test('checkSwitchList gives unknown for each gateway when the request fails, and posts nothing for an empty list', async () => {
+    const failing = () => Promise.reject(new Error('no route'))
+    assert.deepEqual(await checkSwitchList(failing, [a, b], keys), {
+        statuses: {[a]: 'unknown (no route)', [b]: 'unknown (no route)'},
+        kinds: {[a]: null, [b]: null},
+        failed: true
+    })
+    let calls = 0
+    const counting = () => {
+        calls++
+        return Promise.resolve({})
+    }
+    assert.deepEqual(await checkSwitchList(counting, [], keys), {statuses: {}, kinds: {}, failed: false})
+    assert.equal(calls, 0)
 })

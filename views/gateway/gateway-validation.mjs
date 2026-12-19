@@ -1,30 +1,85 @@
 import {minNodeVersion} from './node-version.mjs'
 
+export const duplicateGatewayText = 'Gateway with the same address has been already registered'
+
+/**
+ * Reads the address of a gateway typed as an IP and a port
+ * @param {string} ip - the IPv4 address as typed
+ * @param {string} port - the port as typed
+ * @return {{url: string}|{refusal: string}}
+ */
+export function readGatewayAddress(ip, port) {
+    const ipParts = ip.split('.').map(p => parseInt(p, 10))
+    if (ipParts.length !== 4 || ipParts.some(p => isNaN(p) || p < 0 || p > 255))
+        return {refusal: 'Invalid IP address'}
+    const parsedPort = parseInt(port, 10)
+    if (!parsedPort || parsedPort < 1 || parsedPort > 65535)
+        return {refusal: 'Invalid server port number'}
+    return {url: `http://${ip}:${port}`}
+}
+
+/**
+ * The check of the list a key change switches to: one request in the orchestrator's adding mode, which sends signed
+ * requests only and never key 1, so a gateway passes only when it takes a request signed with key 2. No cache is kept
+ * @param {function} post - sends the urls, the keys and the adding flag to the orchestrator's validate-gateways route
+ * @param {string[]} gateways - the addresses to check
+ * @param {{validationKey: string, signingKey: string}} keys - the keys of the next challenge
+ * @return {Promise<{statuses: Object<string, string>, kinds: Object<string, ('new'|'old'|null)>, failed: boolean}>}
+ */
+export async function checkSwitchList(post, gateways, keys) {
+    const statuses = {}
+    const kinds = {}
+    if (!gateways.length)
+        return {statuses, kinds, failed: false}
+    try {
+        const answer = await post(gateways, keys, true)
+        for (const [gateway, result] of Object.entries(answer)) {
+            statuses[gateway] = result.error ? `${result.status} (${result.error})` : result.status
+            kinds[gateway] = result.kind === 'new' || result.kind === 'old' ? result.kind : null
+        }
+        return {statuses, kinds, failed: false}
+    } catch (e) {
+        console.error(e)
+        for (const gateway of gateways) {
+            statuses[gateway] = `unknown (${e?.message || 'validation request failed'})`
+            kinds[gateway] = null
+        }
+        return {statuses, kinds, failed: true}
+    }
+}
+
 /**
  * Builds the gateway validation used by the gateway list. A gateway that validated as healthy is remembered for the
  * rest of the session, by both keys and its url, and is not probed again: every probe hands the keys to the
- * orchestrator, so one that is not needed is not made. Any other status is checked again on the next view
- * @param {function(string[], {validationKey: string, signingKey: string}, boolean): Promise<Object<string, {status: string, error: string}>>} post
+ * orchestrator, so one that is not needed is not made. Any other status is checked again on the next view. A healthy
+ * gateway is also a new one, so a remembered gateway is new
+ * @param {function(string[], {validationKey: string, signingKey: string}, boolean): Promise<Object<string, {status: string, error: string, kind: (string|undefined)}>>} post
  * - sends the urls, the keys and the adding flag to the orchestrator's validate-gateways route
- * @return {function(string[], {validationKey: string, signingKey: string}): Promise<Object<string, string>>} validates
- * a list; the result maps each url to the text shown next to it
+ * @return {{validateGateways: function, checkGateways: function}} validateGateways(gateways, keys) maps each url to the
+ * text shown next to it; checkGateways(gateways, keys, {fresh}) gives those texts as `statuses` and, as `kinds`, whether
+ * the orchestrator found each gateway 'new' or 'old' (null when it could not tell), and `failed`: true when the request to
+ * the orchestrator failed. A fresh check asks about every
+ * gateway, also a remembered one, and forgets a gateway that is no longer healthy
  */
 export function createGatewayValidation(post) {
     const healthy = new Set()
     const cacheKey = (gateway, {validationKey, signingKey}) => `${validationKey}\n${signingKey}\n${gateway}`
 
-    return async function validateGateways(gateways, keys) {
-        const res = {}
+    async function checkGateways(gateways, keys, {fresh = false} = {}) {
+        const statuses = {}
+        const kinds = {}
         const gatewaysToValidate = []
+        let failed = false
         for (const gateway of gateways) {
-            if (healthy.has(cacheKey(gateway, keys))) {
-                res[gateway] = 'healthy'
+            if (!fresh && healthy.has(cacheKey(gateway, keys))) {
+                statuses[gateway] = 'healthy'
+                kinds[gateway] = 'new'
             } else {
                 gatewaysToValidate.push(gateway)
             }
         }
         if (!gatewaysToValidate.length)
-            return res
+            return {statuses, kinds, failed}
         try {
             const validationResult = await post(gatewaysToValidate, keys, false)
             for (const [gateway, result] of Object.entries(validationResult)) {
@@ -32,25 +87,39 @@ export function createGatewayValidation(post) {
                 if (result.error) {
                     status += ` (${result.error})`
                 }
-                res[gateway] = status
+                statuses[gateway] = status
+                kinds[gateway] = result.kind === 'new' || result.kind === 'old' ? result.kind : null
                 if (status === 'healthy') {
                     healthy.add(cacheKey(gateway, keys))
+                } else {
+                    healthy.delete(cacheKey(gateway, keys))
                 }
             }
         } catch (e) {
             console.error(e)
+            failed = true
             //the orchestrator's reason, for example a url the gateway rules refuse, instead of a bare failure
             for (const gateway of gatewaysToValidate) {
-                res[gateway] = `unknown (${e?.message || 'validation request failed'})`
+                statuses[gateway] = `unknown (${e?.message || 'validation request failed'})`
+                kinds[gateway] = null
+                if (fresh) {
+                    healthy.delete(cacheKey(gateway, keys))
+                }
             }
         }
-        return res
+        return {statuses, kinds, failed}
     }
+
+    async function validateGateways(gateways, keys) {
+        return (await checkGateways(gateways, keys)).statuses
+    }
+
+    return {validateGateways, checkGateways}
 }
 
 /**
  * Checks a gateway that is about to be added to the list. The orchestrator is asked to probe it as one that is being
- * added: with requests signed with key 2 only, so the gateway passes only when it runs 1.1.0 or later and was created
+ * added: with requests signed with key 2 only, so the gateway passes only when it runs 1.2.0 or later and was created
  * with the script of key 2, and no key is sent to it. The orchestrator also refuses the check while the node is older
  * than the lowest node version
  * @param {function(string[], {validationKey: string, signingKey: string}, boolean): Promise<Object<string, {status: string, error: string}>>} post
@@ -105,6 +174,20 @@ export function listWithGateway(gateways, gateway, outcome) {
 }
 
 /**
+ * The list to save once the operator confirmed the removal of a gateway: the list as it is at that moment, without the
+ * gateway. A gateway that is no longer in the list was removed elsewhere, and nothing else may be removed in its place
+ * @param {string[]} gateways - the list as it is now; it is not changed
+ * @param {string} gateway - url of the gateway to remove
+ * @return {string[]|null} the list to save; null when the gateway is not in the list
+ */
+export function listWithoutGateway(gateways, gateway) {
+    const index = gateways.indexOf(gateway)
+    if (index < 0)
+        return null
+    return [...gateways.slice(0, index), ...gateways.slice(index + 1)]
+}
+
+/**
  * @param {function} post - see checkGatewayToAdd
  * @param {string} gateway - url of the gateway
  * @param {{validationKey: string, signingKey: string}} keys - the node's gateway keys
@@ -127,7 +210,7 @@ async function requestAddCheck(post, gateway, keys) {
 }
 
 /**
- * The line shown under a gateway that runs a version older than 1.1.0: such a gateway is replaced on its server, at the
+ * The line shown under a gateway that runs a version older than 1.2.0: such a gateway is replaced on its server, at the
  * same address, which a node that is too old for a new gateway has to be updated for first. While the node's version is
  * not known no way to replace it is shown: the replacement runs the script of a new gateway, which a node below the
  * lowest version cannot use

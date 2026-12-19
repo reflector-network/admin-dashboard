@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readNodeFetchIssues, readClusterFetchIssues, formatDuration, formatGateways, readDataFetchSections, formatTableTime, isDataFetchAnswer} from './data-fetch-format.mjs'
+import {readNodeFetchIssues, readClusterFetchIssues, formatDuration, formatGateways, readGatewayLock, gatewayLockTitles, readDataFetchSections, formatTableTime, isDataFetchAnswer} from './data-fetch-format.mjs'
 
 test('fetch issues are read from the open statistics, and an orchestrator that sends none shows none', () => {
     const statistics = {fetchIssues: {
@@ -52,10 +52,10 @@ test('the table: a gateway column where the orchestrator sends gateway numbers, 
             label: 'exchanges',
             columns: ['gateways', 'last', 'median', 'slowest', 'failed', 'late'],
             rows: [
-                {pubkey: 'GA', issue: false, cells: ['3 of 3', '6.0 s', '6.0 s', '6.1 s', '0', '0']},
-                {pubkey: 'GB', issue: true, cells: ['none', '18.1 s', '18.1 s', '18.2 s', '0', '0']},
-                {pubkey: 'GC', issue: true, cells: ['1 of 3', '44.8 s', '44.8 s', '45.0 s', '0', '60']},
-                {pubkey: 'GD', issue: false, cells: [dash, dash, dash, dash, dash, dash]}
+                {pubkey: 'GA', issue: false, lock: 'open', cells: ['3 of 3', '6.0 s', '6.0 s', '6.1 s', '0', '0']},
+                {pubkey: 'GB', issue: true, lock: null, cells: ['none', '18.1 s', '18.1 s', '18.2 s', '0', '0']},
+                {pubkey: 'GC', issue: true, lock: 'open', cells: ['1 of 3', '44.8 s', '44.8 s', '45.0 s', '0', '60']},
+                {pubkey: 'GD', issue: false, lock: null, cells: [dash, dash, dash, dash, dash, dash]}
             ],
             clusterMedian: '6.0 s'
         },
@@ -136,4 +136,31 @@ test('only an object without an error is a table answer', () => {
     for (const value of [null, undefined, 'text', 5, [], {error: 'Unauthorized'}, {error: {code: 1}}]) {
         assert.equal(isDataFetchAnswer(value), false)
     }
+})
+
+test('the lock of a node is closed only when it reports the boolean true, open when it reports anything else, and none without gateways', () => {
+    assert.equal(readGatewayLock({configured: 3, answering: 3, signedOnly: true}), 'closed')
+    assert.equal(readGatewayLock({configured: 3, answering: 3, signedOnly: false}), 'open')
+    assert.equal(readGatewayLock({configured: 3, answering: 3}), 'open')
+    assert.equal(readGatewayLock({configured: 3, answering: 1, signedOnly: 'true'}), 'open')
+    assert.equal(readGatewayLock({configured: 0, answering: 0, signedOnly: true}), null)
+    assert.equal(readGatewayLock(null), null)
+    assert.equal(readGatewayLock(undefined), null)
+    assert.deepEqual(gatewayLockTitles, {
+        closed: 'This node sends its gateways only signed and encrypted data',
+        open: 'This node may still send a gateway its key and unencrypted data'
+    })
+})
+
+test('the lock is on the rows of a section with gateways and on no other', () => {
+    const sections = readDataFetchSections({sections: [
+        {source: 'exchanges', label: 'exchanges', rows: [
+            {pubkey: 'GA', gateways: {configured: 2, answering: 2, signedOnly: true}},
+            {pubkey: 'GB', gateways: {configured: 2, answering: 2, signedOnly: false}},
+            {pubkey: 'GC'}
+        ]},
+        {source: 'forex', label: 'forex', rows: [{pubkey: 'GA'}]}
+    ]})
+    assert.deepEqual(sections[0].rows.map(row => row.lock), ['closed', 'open', null])
+    assert.equal(Object.hasOwn(sections[1].rows[0], 'lock'), false)
 })

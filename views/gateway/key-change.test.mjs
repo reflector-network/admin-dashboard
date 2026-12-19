@@ -10,12 +10,20 @@ import {
     keyChangeStorageKey,
     keyChangeTexts,
     readFailedSwitch,
-    describeSwitchRefusal
+    describeSwitchRefusal,
+    checkSwitch,
+    readSwitchList,
+    saveSwitchList,
+    switchListWithAddress,
+    describeRefusedAdvice
 } from './key-change.mjs'
+import {challengeTexts} from './challenge-form.mjs'
+import {waitingForVersionNotice} from './node-version.mjs'
+import {flagForCheckedList} from './signed-only-save.mjs'
 
 const keys = {validationKey: 'Y3VycmVudC0x', signingKey: 'Y3VycmVudC0y'}
 const nextKeys = {validationKey: 'bmV4dC0x', signingKey: 'bmV4dC0y'}
-const offered = {mainPage: true, gateways: ['http://203.0.114.7:8080'], keys, offer: 'offered', checking: false, open: false}
+const offered = {mainPage: true, gateways: ['http://203.0.114.7:8080'], offer: 'offered', checking: false, open: false, refused: false}
 
 function createStorage() {
     const items = new Map()
@@ -29,12 +37,12 @@ function createStorage() {
 
 const random = size => Uint8Array.from({length: size}, (_, i) => i + 1)
 
-test('the key change is offered on the main page for a list with a gateway, with the keys at hand', () => {
+test('the key change is offered on the main page for a list with a gateway', () => {
     assert.equal(showKeyChange(offered), 'link')
     assert.equal(showKeyChange({...offered, open: true}), 'change')
 })
 
-test('the key change is never offered in the first setup, nor for an empty list', () => {
+test('the key change is never offered in the first setup, nor for an empty list with a valid challenge', () => {
     assert.equal(showKeyChange({...offered, mainPage: false}), null)
     assert.equal(showKeyChange({...offered, mainPage: false, open: true}), null)
     assert.equal(showKeyChange({...offered, gateways: []}), null)
@@ -42,10 +50,19 @@ test('the key change is never offered in the first setup, nor for an empty list'
     assert.equal(showKeyChange({...offered, gateways: [], open: true}), null)
 })
 
-test('the key change waits for the keys: not while the wallet is making them, not after it refused', () => {
-    assert.equal(showKeyChange({...offered, keys: null}), null)
-    assert.equal(showKeyChange({...offered, keys: false}), null)
-    assert.equal(showKeyChange({...offered, keys: null, open: true}), null)
+test('a refused challenge with gateways gets the key change', () => {
+    assert.equal(showKeyChange({...offered, refused: true}), 'link')
+    assert.equal(showKeyChange({...offered, refused: true, open: true}), 'change')
+})
+
+test('a refused challenge with an empty list gets a new challenge in one save', () => {
+    const empty = {...offered, gateways: [], refused: true}
+    assert.equal(showKeyChange(empty), 'newChallenge')
+    assert.equal(showKeyChange({...empty, offer: 'waiting'}), null)
+    assert.equal(showKeyChange({...empty, offer: 'tooOld'}), null)
+    assert.equal(showKeyChange({...empty, checking: true}), null)
+    assert.equal(showKeyChange({...empty, mainPage: false}), null)
+    assert.equal(showKeyChange({...empty, refused: false}), null)
 })
 
 test('a node too old for a key-2 gateway gets no key change, also when one was started', () => {
@@ -78,23 +95,21 @@ test('the list is not frozen while no key change is open', () => {
 test('a started change that the page does not show does not freeze the list', () => {
     assert.equal(isListFrozen({...offered, open: true, mainPage: false}), false)
     assert.equal(isListFrozen({...offered, open: true, offer: 'tooOld'}), false)
-    assert.equal(isListFrozen({...offered, open: true, keys: null}), false)
-    assert.equal(isListFrozen({...offered, open: true, keys: false}), false)
     assert.equal(isListFrozen({...offered, open: true, gateways: []}), false)
 })
 
-test('the step-1 script holds the new key 2 and the current key 2, in that order, and never key 1', () => {
-    const scriptKeys = changeScriptKeys(nextKeys, keys)
-    assert.deepEqual(scriptKeys, ['bmV4dC0y', 'Y3VycmVudC0y'])
+test('the step-1 script holds the new key 2 only', () => {
+    const scriptKeys = changeScriptKeys(nextKeys)
+    assert.deepEqual(scriptKeys, [nextKeys.signingKey])
     assert.equal(scriptKeys.includes(keys.validationKey), false)
+    assert.equal(scriptKeys.includes(keys.signingKey), false)
     assert.equal(scriptKeys.includes(nextKeys.validationKey), false)
 })
 
-test('there is no step-1 script until both keys 2 are at hand', () => {
-    assert.equal(changeScriptKeys(null, keys), null)
-    assert.equal(changeScriptKeys(false, keys), null)
-    assert.equal(changeScriptKeys(nextKeys, null), null)
-    assert.equal(changeScriptKeys({validationKey: 'bmV4dC0x'}, keys), null)
+test('there is no step-1 script until the new key 2 is at hand', () => {
+    assert.equal(changeScriptKeys(null), null)
+    assert.equal(changeScriptKeys(false), null)
+    assert.equal(changeScriptKeys({validationKey: 'bmV4dC0x'}), null)
 })
 
 test('a started change keeps its next challenge, and only challenges are stored', () => {
@@ -145,6 +160,22 @@ test('an unreadable entry is no change, and is forgotten', () => {
     }
 })
 
+test('a stored change whose next challenge is in another form is forgotten', () => {
+    const storage = createStorage()
+    storage.setItem(keyChangeStorageKey, JSON.stringify({from: 'x', next: 'plain-next'}))
+    assert.equal(readKeyChange(storage, 'x'), null)
+    assert.equal(storage.items.size, 0)
+})
+
+test('a stored change from the two-key page continues', () => {
+    const storage = createStorage()
+    const from = '0b8e6a0c-4f1d-4c53-9a54-6a1f3f8f2d11'
+    const next = Buffer.alloc(32, 5).toString('base64')
+    storage.setItem(keyChangeStorageKey, JSON.stringify({from, next}))
+    assert.equal(readKeyChange(storage, from), next)
+    assert.equal(storage.items.size, 1)
+})
+
 test('a finished or cancelled change is forgotten, and the next one gets a new challenge', () => {
     const storage = createStorage()
     const next = startKeyChange(storage, 'current-challenge', random)
@@ -161,13 +192,19 @@ test('a next challenge is 32 random bytes in base64', () => {
 })
 
 test('the texts of the key change', () => {
-    assert.equal(keyChangeTexts.intro, 'A new challenge changes both keys of the node. Gateways from 1.1.0 on hold two keys at once, so they are changed without downtime. A gateway before 1.1.0 holds one key and cannot follow: replace such gateways with new ones first.')
-    assert.equal(keyChangeTexts.step1, 'Re-create every gateway with the new key and the current one')
-    assert.equal(keyChangeTexts.step2, 'Switch the node to the new key')
-    assert.equal(keyChangeTexts.confirmSwitch, 'Switch the node to the new key? Do this only after every gateway has been re-created with the script above.')
-    assert.equal(keyChangeTexts.step3, 'Re-create every gateway once more with the script under "Add gateway", which then holds the new key only.')
-    assert.equal(keyChangeTexts.frozenList, 'Finish or cancel the key change to add or remove gateways.')
-    assert.equal(keyChangeTexts.switched, 'The node uses the new gateway key. Now re-create every gateway once more with the script under "Add gateway", so that the old key stops working.')
+    assert.equal(keyChangeTexts.intro, 'A new challenge changes both keys of the node. Each gateway holds one key: create every gateway with the script below, then switch the node. A gateway re-created at its address refuses the node\'s requests from its re-creation until the switch, so switch soon after the last one. Gateways created at new addresses avoid that: list their addresses under step 2 in place of the old ones, and the switch moves the node to them in one save. An outdated gateway (below 1.2.0) is replaced the same way.')
+    assert.equal(keyChangeTexts.step1, 'Create the gateways with the new key')
+    assert.equal(keyChangeTexts.step2, 'Choose the addresses the node switches to')
+    assert.equal(keyChangeTexts.addressesNote, 'The node is switched to the addresses below, and every one of them must take the new key. Remove an address the node should leave, such as a gateway that is down or one replaced at a new address, and add the addresses of gateways created at new addresses.')
+    assert.equal(keyChangeTexts.step3, 'Switch the node to the new key')
+    assert.equal(keyChangeTexts.confirmSwitch, 'Switch the node to the new key and the addresses of step 2? The page checks first that every one of them takes the new key.')
+    assert.equal(keyChangeTexts.frozenList, 'While the key change is open, add or remove gateways under its step 2.')
+    assert.equal(keyChangeTexts.switched, 'The node uses the new gateway key. Gateways removed in step 2 are no longer used and can be stopped.')
+    assert.equal(keyChangeTexts.listFull, 'The list holds 10 addresses, the most a node takes.')
+    for (const text of Object.values(keyChangeTexts)) {
+        assert.doesNotMatch(text, /without downtime/)
+        assert.doesNotMatch(text, /once more/)
+    }
 })
 
 test('a failed switch whose save reached the node is a switch: the node uses the next challenge', () => {
@@ -186,39 +223,157 @@ test('a failed switch is a failure while the node uses another challenge, or its
 
 const gatewayA = 'http://203.0.114.7:8080'
 const gatewayB = 'http://203.0.114.8:8080'
-const outdatedStatus = 'outdated (Gateway runs 1.0.7; 1.1.0 or later is needed. Create it again with the current script of the admin dashboard)'
+const outdatedStatus = 'outdated (Gateway runs 1.0.7; 1.2.0 or later is needed. Create it again with the current script of the admin dashboard)'
 
-test('the node is switched when the check at the switch finds no outdated gateway', () => {
+const refusalOf = names => `The node was not switched: these gateways do not take the new key. Create them again with the script of step 1, or remove them under step 2: ${names.join(', ')}`
+const unchecked = 'The node was not switched: the gateways could not be checked with the new key. Try again.'
+
+test('the node is switched when every gateway is healthy', () => {
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: 'healthy'}), null)
-    //a gateway that is down or does not proxy is checked, and it is not an outdated one
-    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {
-        [gatewayA]: 'healthy',
-        [gatewayB]: 'unreachable (Gateway request timed out)'
-    }), null)
-    assert.equal(describeSwitchRefusal([gatewayA], {[gatewayA]: 'alive (Gateway did not proxy the upstream request)'}), null)
 })
 
-test('an outdated gateway in the list refuses the switch: it holds one key and would refuse the node afterwards', () => {
-    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: outdatedStatus}),
-        `The node was not switched. An outdated gateway holds one key and would refuse the node after the switch. Replace it first with the script of step 1: ${gatewayB}`)
-    //every outdated gateway is named: a node whose gateways are all outdated would lose every one of them
-    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: outdatedStatus, [gatewayB]: 'outdated'}),
-        `The node was not switched. An outdated gateway holds one key and would refuse the node after the switch. Replace it first with the script of step 1: ${gatewayA}, ${gatewayB}`)
+test('a gateway that does not take the new key is named, whatever its status says', () => {
+    for (const status of [outdatedStatus, 'unreachable (Gateway refused both keys)', 'alive (Gateway did not proxy the upstream request)'])
+        assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: status}), refusalOf([gatewayB]), status)
+    //every such gateway is named, in list order
+    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: outdatedStatus, [gatewayB]: 'outdated'}), refusalOf([gatewayA, gatewayB]))
 })
 
-test('a list that could not be checked refuses the switch: an outdated gateway may be in it', () => {
-    const unchecked = 'The node was not switched: its gateways could not be checked, and an outdated gateway would refuse the node after the switch. Try again.'
-    //the check failed as a whole
+test('a gateway that is down is named, with the advice to remove it under step 2', () => {
+    const refusal = describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy', [gatewayB]: 'unreachable (Gateway request timed out)'})
+    assert.equal(refusal, refusalOf([gatewayB]))
+    assert.match(refusal, /remove them under step 2/)
+})
+
+test('a list that could not be checked with the new key refuses the switch', () => {
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {
         [gatewayA]: 'unknown (validation request failed)',
         [gatewayB]: 'unknown (validation request failed)'
-    }), unchecked)
-    //the check gave nothing for a gateway, or nothing at all
+    }), unchecked.replace('Try again.', 'The orchestrator answered: validation request failed'))
     assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: 'healthy'}), unchecked)
     assert.equal(describeSwitchRefusal([gatewayA], undefined), unchecked)
     assert.equal(describeSwitchRefusal([gatewayA], null), unchecked)
+    assert.equal(describeSwitchRefusal([gatewayA], {[gatewayA]: undefined}), unchecked)
+    assert.equal(describeSwitchRefusal([gatewayA], {[gatewayA]: null}), unchecked)
 })
 
-test('an outdated gateway is named also when another gateway could not be checked', () => {
-    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: outdatedStatus}).endsWith(`step 1: ${gatewayA}`), true)
+test('a named gateway wins over an unchecked one', () => {
+    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], {[gatewayA]: outdatedStatus}), refusalOf([gatewayA]))
+})
+
+test('checkSwitch checks with the keys of the next challenge, once, fresh', async () => {
+    const calls = []
+    const check = (...args) => {
+        calls.push(args)
+        return Promise.resolve({statuses: {[gatewayA]: 'unreachable (Gateway refused both keys)'}, kinds: {[gatewayA]: null}, failed: false})
+    }
+    const result = await checkSwitch({check, gateways: [gatewayA], nextKeys, shown: false, known: true, nodeValue: false})
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], [[gatewayA], nextKeys, {fresh: true}])
+    assert.notDeepEqual(calls[0][1], keys)
+    assert.deepEqual(result, {refusal: refusalOf([gatewayA])})
+    assert.equal('signedOnly' in result, false)
+})
+
+test('checkSwitch gives the flag of the checked list when every gateway takes the new key', async () => {
+    const kinds = {[gatewayA]: 'new', [gatewayB]: 'new'}
+    const check = () => Promise.resolve({statuses: {[gatewayA]: 'healthy', [gatewayB]: 'healthy'}, kinds, failed: false})
+    const both = [gatewayA, gatewayB]
+    const result = await checkSwitch({check, gateways: both, nextKeys, shown: false, known: true, nodeValue: false})
+    assert.deepEqual(result, {signedOnly: flagForCheckedList({gateways: both, kinds, shown: false, known: true, nodeValue: false})})
+    assert.equal(result.signedOnly, true)
+    //a node that does not report the flag gets none
+    const unknown = await checkSwitch({check, gateways: both, nextKeys, shown: false, known: false, nodeValue: undefined})
+    assert.deepEqual(unknown, {signedOnly: undefined})
+})
+
+function memoryStorage() {
+    const map = new Map()
+    return {
+        getItem: key => map.has(key) ? map.get(key) : null,
+        setItem: (key, value) => map.set(key, String(value)),
+        removeItem: key => map.delete(key)
+    }
+}
+
+const listA = 'http://203.0.114.1:8080'
+const listB = 'http://203.0.114.2:8080'
+const listC = 'http://203.0.114.3:8080'
+
+test('the step-2 list starts as the node\'s list and survives a reload', () => {
+    const storage = memoryStorage()
+    const nodeList = [listA, listB]
+    const next = startKeyChange(storage, 'from-challenge', size => new Uint8Array(size).fill(7))
+    assert.deepEqual(readSwitchList(storage, 'from-challenge', nodeList), nodeList)
+    assert.notEqual(readSwitchList(storage, 'from-challenge', nodeList), nodeList)
+    saveSwitchList(storage, 'from-challenge', [listB, listC])
+    assert.deepEqual(readSwitchList(storage, 'from-challenge', nodeList), [listB, listC])
+    assert.equal(readKeyChange(storage, 'from-challenge'), next)
+    //another challenge
+    assert.deepEqual(readSwitchList(storage, 'other', nodeList), nodeList)
+    //an rc5 entry without a list
+    storage.setItem(keyChangeStorageKey, JSON.stringify({from: 'from-challenge', next}))
+    assert.deepEqual(readSwitchList(storage, 'from-challenge', nodeList), nodeList)
+})
+
+test('a stored list that is not an array of at most 10 strings is dropped, and the change is kept', () => {
+    const next = startKeyChange(memoryStorage(), 'x', size => new Uint8Array(size).fill(3))
+    const eleven = Array.from({length: 11}, (_, i) => `http://203.0.114.${i + 1}:8080`)
+    for (const urls of ['x', [1], eleven]) {
+        const storage = memoryStorage()
+        storage.setItem(keyChangeStorageKey, JSON.stringify({from: 'from-challenge', next, urls}))
+        assert.deepEqual(readSwitchList(storage, 'from-challenge', [listA]), [listA])
+        assert.equal(readKeyChange(storage, 'from-challenge'), next)
+    }
+})
+
+test('saveSwitchList writes nothing for an entry of another challenge, or when there is no entry', () => {
+    const storage = memoryStorage()
+    saveSwitchList(storage, 'from-challenge', [listA])
+    assert.equal(storage.getItem(keyChangeStorageKey), null)
+    startKeyChange(storage, 'from-challenge', size => new Uint8Array(size).fill(5))
+    const before = storage.getItem(keyChangeStorageKey)
+    saveSwitchList(storage, 'other', [listA])
+    assert.equal(storage.getItem(keyChangeStorageKey), before)
+})
+
+test('switchListWithAddress adds, refuses a duplicate and a full list, and keeps the input', () => {
+    const urls = [listA, listB]
+    assert.deepEqual(switchListWithAddress(urls, listC), {list: [listA, listB, listC]})
+    assert.deepEqual(urls, [listA, listB])
+    assert.deepEqual(switchListWithAddress(urls, listA), {refusal: 'Gateway with the same address has been already registered'})
+    const ten = Array.from({length: 10}, (_, i) => `http://203.0.114.${i + 1}:8080`)
+    assert.deepEqual(switchListWithAddress(ten, 'http://203.0.114.99:8080'), {refusal: keyChangeTexts.listFull})
+})
+
+test('an unchecked list names the orchestrator\'s reason, with urls[i] replaced by the address', () => {
+    const reason = 'Bad request. urls[1] must not point at a private address'
+    const statuses = {[gatewayA]: `unknown (${reason})`, [gatewayB]: `unknown (${reason})`}
+    assert.equal(describeSwitchRefusal([gatewayA, gatewayB], statuses),
+        `The node was not switched: the gateways could not be checked with the new key. The orchestrator answered: Bad request. ${gatewayB} must not point at a private address`)
+    const outOfRange = {[gatewayA]: 'unknown (urls[5] is bad)'}
+    assert.equal(describeSwitchRefusal([gatewayA], outOfRange),
+        'The node was not switched: the gateways could not be checked with the new key. The orchestrator answered: urls[5] is bad')
+    assert.equal(describeSwitchRefusal([gatewayA], {[gatewayA]: 'unknown ()'}), unchecked)
+    assert.equal(describeSwitchRefusal([gatewayA], {}), unchecked)
+})
+
+test('describeRefusedAdvice: an open key change gives the frozen-list text', () => {
+    assert.equal(describeRefusedAdvice({offer: 'offered', gateways: ['https://a.example'], frozen: true}), keyChangeTexts.frozenList)
+})
+
+test('describeRefusedAdvice: a node too old is told to update first', () => {
+    assert.equal(describeRefusedAdvice({offer: 'tooOld', gateways: ['https://a.example'], frozen: false}), challengeTexts.updateNodeFirst)
+})
+
+test('describeRefusedAdvice: a node whose version is not known yet waits', () => {
+    assert.equal(describeRefusedAdvice({offer: 'waiting', gateways: [], frozen: false}), waitingForVersionNotice)
+})
+
+test('describeRefusedAdvice: a list with a gateway gets the key change advice', () => {
+    assert.equal(describeRefusedAdvice({offer: 'offered', gateways: ['https://a.example'], frozen: false}), challengeTexts.keyChangeAdvice)
+})
+
+test('describeRefusedAdvice: an empty list gets the new challenge advice', () => {
+    assert.equal(describeRefusedAdvice({offer: 'offered', gateways: [], frozen: false}), challengeTexts.newChallengeAdvice)
 })

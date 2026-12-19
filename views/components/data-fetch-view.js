@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react'
 import {withErrorBoundary} from '@stellar-expert/ui-framework'
 import {getDataFetch, resolveNodeName} from '../../api/interface'
 import ConfigLayout from '../server-config/config-layout'
-import {readDataFetchSections, formatTableTime, isDataFetchAnswer} from './data-fetch-format.mjs'
+import {readDataFetchSections, formatTableTime, isDataFetchAnswer, gatewayLockTitles} from './data-fetch-format.mjs'
 
 const refreshInterval = 30//30 seconds
 const issueTitle = 'Slow, or a failed, skipped or late fetch in the last 10 minutes'
@@ -28,7 +28,7 @@ export default withErrorBoundary(function DataFetchView() {
         }
 
         function load() {
-            //every load signs a request with the wallet: do not start another while a prompt is open
+            //do not start another load while one is still running: a load may sign a request with the wallet or log in
             if (pending || stopped)
                 return
             pending = true
@@ -95,7 +95,11 @@ function SectionTable({section}) {
                         {resolveNodeName(row.pubkey)}
                         {row.issue ? <i className="icon-warning color-warning" title={issueTitle}/> : null}
                     </td>
-                    {row.cells.map((cell, i) => <td key={columns[i]}>{cell}</td>)}
+                    {row.cells.map((cell, i) => <td key={columns[i]}>
+                        {cell}
+                        {columns[i] === 'gateways' && row.lock ?
+                            <i className={row.lock === 'closed' ? 'icon-lock' : 'icon-lock-open'} title={gatewayLockTitles[row.lock]}/> : null}
+                    </td>)}
                 </tr>)}
                 <tr>
                     <td>cluster median</td>

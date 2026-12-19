@@ -16,3 +16,8 @@ test('a refusal without a json body rejects with its status', async () => {
     const res = {ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <'))}
     await assert.rejects(readApiResponse(res), /Request failed with status 502/)
 })
+
+test('a refusal carries its status', async () => {
+    await assert.rejects(readApiResponse(response(401, {error: 'Unauthorized. Session is not valid'})),
+        e => e.status === 401 && e.message === 'Unauthorized. Session is not valid')
+})

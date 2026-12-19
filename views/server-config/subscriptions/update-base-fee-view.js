@@ -1,9 +1,9 @@
 import React, {useCallback, useEffect, useState} from 'react'
 import {navigation} from '@stellar-expert/ui-framework'
-import detectConfigChanges from '../../util/config-changes-detector'
+import {hasConfigChanges} from '../../util/config-diff.mjs'
 import ActionNodeLayout from '../action-node-layout'
 
-export default function UpdateBaseFeeView({settings, contractId}) {
+export default function UpdateBaseFeeView({settings, contractId, currentConfig}) {
     const [isValid, setIsValid] = useState(false)
     const [changedSettings, setChangedSettings] = useState(structuredClone(settings))
     const contract = changedSettings.config.contracts[contractId]
@@ -18,7 +18,7 @@ export default function UpdateBaseFeeView({settings, contractId}) {
     }, [settings, contractId])
 
     const validation = useCallback(() => {
-        if (!detectConfigChanges(changedSettings.config, settings.config).length)
+        if (!hasConfigChanges(changedSettings.config, settings.config))
             return setIsValid(false)
         setIsValid(true)
     }, [contract, changedSettings, settings])
@@ -33,7 +33,7 @@ export default function UpdateBaseFeeView({settings, contractId}) {
         })
     }, [contractId, validation])
 
-    return <ActionNodeLayout title="Subscription base fee" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid} description={
+    return <ActionNodeLayout currentConfig={currentConfig} title="Subscription base fee" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid} description={
         <SubscriptionBaseFeeDescription/>}>
         <div className="row micro-space">
             <div className="column column-50">
