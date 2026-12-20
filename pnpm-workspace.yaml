@@ -3,3 +3,5 @@ allowBuilds:
   node-sass: true
 autoInstallPeers: true
 shamefullyHoist: true
+overrides:
+  '@stellar/stellar-sdk': 17.4.0

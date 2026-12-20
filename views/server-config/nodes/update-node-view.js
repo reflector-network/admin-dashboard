@@ -1,11 +1,11 @@
 import React, {useCallback, useEffect, useState} from 'react'
 import {AccountAddress, CopyToClipboard} from '@stellar-expert/ui-framework'
-import detectConfigChanges from '../../util/config-changes-detector'
+import {hasConfigChanges} from '../../util/config-diff.mjs'
 import ActionNodeLayout from '../action-node-layout'
 import AddNodeEntry from './add-node-entry-form'
 import './node-entry-layout.scss'
 
-export default function UpdateNodeView({settings}) {
+export default function UpdateNodeView({settings, currentConfig}) {
     const [isValid, setIsValid] = useState(false)
     const [changedSettings, setChangedSettings] = useState(structuredClone(settings))
     const [isLimitUpdates, setIsLimitUpdates] = useState(false)
@@ -15,7 +15,7 @@ export default function UpdateNodeView({settings}) {
     }, [settings])
 
     const validation = useCallback(() => {
-        if (!detectConfigChanges(changedSettings.config, settings.config).length)
+        if (!hasConfigChanges(changedSettings.config, settings.config))
             return setIsValid(false)
         setIsValid(true)
     }, [changedSettings, settings])
@@ -34,7 +34,7 @@ export default function UpdateNodeView({settings}) {
         setIsLimitUpdates(true)
     }, [validation])
 
-    return <ActionNodeLayout title="Cluster nodes" settings={changedSettings} isValid={isValid} description={<UpdateNodeDescription/>}>
+    return <ActionNodeLayout currentConfig={currentConfig} title="Cluster nodes" settings={changedSettings} isValid={isValid} description={<UpdateNodeDescription/>}>
         {Object.values(changedSettings.config.nodes || {}).map(node => !node.remove &&
             <NodeEntryLayout key={node.pubkey} node={node} save={saveNode} isLimitUpdates={isLimitUpdates}/>)}
         <div className="space"/>

@@ -11,6 +11,7 @@ const allSections = [
     {name: 'upgrade', title: 'Pending updates'},
     {name: 'history', title: 'Changes history'},
     {name: 'logs', title: 'Server logs'},
+    {name: 'fetch', title: 'Data fetch'},
     {name: 'notification', title: 'Notifications'}
 ]
 

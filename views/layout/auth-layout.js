@@ -1,9 +1,13 @@
 import React, {useCallback, useEffect, useState} from 'react'
 import {Button} from '@stellar-expert/ui-framework'
 import {checkAlbedoSession, dropSession, requestAlbedoSession, retrieveAlbedoSession} from '../../providers/albedo-provider'
-import {getNodePublicKeys} from '../../api/interface'
+import {getNodePublicKeys, openApiSession} from '../../api/interface'
 import {useClientStatus} from '../../state/client-status-hooks'
 import SimplePageLayout from './simple-page-layout'
+
+//Albedo cannot sign right after it has given its grant: a signature asked for at once never comes back. The login is
+//the first signature after "Authorize", so it waits this long; a grant found at page load is old enough already
+const freshGrantSettleTime = 300
 
 export default function AuthLayout({children, skipClusterValidation = false}) {
     const clientStatus = useClientStatus()
@@ -11,7 +15,7 @@ export default function AuthLayout({children, skipClusterValidation = false}) {
     const [sessionLoading, setSessionLoading] = useState(true)
     const [inProgress, setInProgress] = useState(false)
 
-    const establishSession = useCallback(async function (authPubkey) {
+    const establishSession = useCallback(async function (authPubkey, freshGrant = false) {
         setInProgress(true)
         try {
             if (!skipClusterValidation) {
@@ -23,14 +27,21 @@ export default function AuthLayout({children, skipClusterValidation = false}) {
             }
             clientStatus.setNodePubkey(authPubkey)
             clientStatus.setHasSession(true)
+            if (!skipClusterValidation) {
+                if (freshGrant) {
+                    await new Promise(resolve => setTimeout(resolve, freshGrantSettleTime))
+                }
+                await openApiSession()
+            }
             setTimeout(() => {
                 setInProgress(false)
                 setAuthorized(true)
                 setSessionLoading(false)
             }, 100)
         } catch (e) {
+            setInProgress(false)
             setAuthorized(false)
-            notify({type: 'error', message: 'Authorization failed. ' + e?.message || ''})
+            notify({type: 'error', message: 'Authorization failed. ' + (e?.message || e?.error?.message || '')})
             setSessionLoading(false)
         }
     }, [setAuthorized, setInProgress])
@@ -42,7 +53,7 @@ export default function AuthLayout({children, skipClusterValidation = false}) {
                 if (!pubkey)
                     throw new Error('Public key is invalid.')
                 authPubkey = pubkey
-                return establishSession(pubkey)
+                return establishSession(pubkey, true)
             })
     }, [establishSession, requestAlbedoSession])
 

@@ -1,13 +1,13 @@
 import React, {useCallback, useEffect, useState} from 'react'
 import {navigation} from '@stellar-expert/ui-framework'
 import AssetCodeView from '../../components/asset-code-view'
-import detectConfigChanges from '../../util/config-changes-detector'
+import {hasConfigChanges} from '../../util/config-diff.mjs'
 import AddGenericAssetEntry from './add-generic-asset-entry-form'
 import AddClassicAssetEntry from './add-classic-asset-entry-form'
 import AddSorobanTokenEntry from './add-soroban-token-entry-form'
 import ActionNodeLayout from '../action-node-layout'
 
-export default function AddAssetsView({settings, contractId}) {
+export default function AddAssetsView({settings, contractId, currentConfig}) {
     const supportedAssets = settings.config.contracts[contractId].assets
     const [editableAssets, setEditableAssets] = useState([])
     const [isValid, setIsValid] = useState(false)
@@ -28,7 +28,7 @@ export default function AddAssetsView({settings, contractId}) {
     const validation = useCallback(newSettings => {
         if (newSettings.length === supportedAssets.length)
             return setIsValid(false)
-        if (!detectConfigChanges(changedSettings.config, settings.config).length)
+        if (!hasConfigChanges(changedSettings.config, settings.config))
             return setIsValid(false)
         setIsValid(true)
     }, [supportedAssets, changedSettings, settings])
@@ -57,7 +57,7 @@ export default function AddAssetsView({settings, contractId}) {
         updateAssets([...editableAssets, asset])
     }, [contract, editableAssets, updateAssets])
 
-    return <ActionNodeLayout title="Tracked assets" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid}
+    return <ActionNodeLayout currentConfig={currentConfig} title="Tracked assets" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid}
                              description={<AddAssetsDescription/>}>
         <div style={{maxHeight: '60vh', overflowY: 'auto'}}>
             {supportedAssets?.map(asset =>

@@ -1,9 +1,9 @@
 import React, {useCallback, useEffect, useState} from 'react'
 import {navigation} from '@stellar-expert/ui-framework'
-import detectConfigChanges from '../../util/config-changes-detector'
+import {hasConfigChanges} from '../../util/config-diff.mjs'
 import ActionNodeLayout from '../action-node-layout'
 
-export default function UpdatePeriodView({settings, contractId}) {
+export default function UpdatePeriodView({settings, contractId, currentConfig}) {
     const [isValid, setIsValid] = useState(false)
     const [changedSettings, setChangedSettings] = useState(structuredClone(settings))
     const contract = changedSettings.config.contracts[contractId]
@@ -20,7 +20,7 @@ export default function UpdatePeriodView({settings, contractId}) {
     const validation = useCallback(() => {
         if (contract.period <= contract.timeframe)
             return setIsValid(false)
-        if (!detectConfigChanges(changedSettings.config, settings.config).length)
+        if (!hasConfigChanges(changedSettings.config, settings.config))
             return setIsValid(false)
         setIsValid(true)
     }, [contract, changedSettings, settings])
@@ -35,7 +35,7 @@ export default function UpdatePeriodView({settings, contractId}) {
         })
     }, [contractId, validation])
 
-    return <ActionNodeLayout title="Price quotes retention period" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid} description={
+    return <ActionNodeLayout currentConfig={currentConfig} title="Price quotes retention period" settings={changedSettings} timeframe={contract?.timeframe} isValid={isValid} description={
         <UpdatePeriodDescription/>}>
         <div className="row micro-space">
             <div className="column column-50">

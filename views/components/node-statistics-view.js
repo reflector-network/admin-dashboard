@@ -3,11 +3,13 @@ import {InfoTooltip, withErrorBoundary} from '@stellar-expert/ui-framework'
 import {getNodeKeys, getStatistics, resolveNodeName} from '../../api/interface'
 import NodeStatisticsRecordView from './node-statistics-record-view'
 import OracleHealthMapView from './oracle-health-map-view'
+import {readClusterFetchIssues, readNodeFetchIssues} from './data-fetch-format.mjs'
+import {readNodeStatistics} from './node-statistics-format.mjs'
 import './node-statistics-view.scss'
 
 const statsRefreshInterval = 30//30 seconds
 
-export default withErrorBoundary(function NodeStatisticsView() {
+export default withErrorBoundary(function NodeStatisticsView({contracts}) {
     const allNodes = getNodeKeys()
     const [statistics, setStatistics] = useState()
 
@@ -45,34 +47,42 @@ export default withErrorBoundary(function NodeStatisticsView() {
     return <div className="segment blank">
         <h3 style={{padding: 0}}><i className="icon-hexagon-dice"/>Quorum state</h3>
         <hr className="flare"/>
+        {readClusterFetchIssues(statistics).map((line, i) => <div key={[i, line].join(' ')} className="text-small">
+            <i className="icon-warning color-warning"/> {line}
+        </div>)}
 
         <div className="row">
             <div className="column column-75">
                 <div className="row">
-                    {Object.keys(statistics.nodeStatistics || {}).map(node => {
-                        const connectionIssues = statistics.nodeStatistics[node] ? [...statistics.nodeStatistics[node].connectionIssues] : []
-                        const timeshift = statistics.nodeStatistics[node]?.timeshift || 0
-                        //check server time
-                        if (Math.abs(timeshift) > 5000) {
-                            connectionIssues.push('Check server time')
-                        }
-                        return <div key={node} className="column column-33">
-                            <h3 style={{marginBottom: '0.2em'}}>
-                                {resolveNodeName(node).toUpperCase()} NODE
-                                <ConnectionIssuesView issues={connectionIssues}/></h3>
-                            {statistics.nodeStatistics[node] ?
-                                <NodeStatisticsRecordView stat={statistics.nodeStatistics[node]} allNodes={allNodes} pubkey={node}/> :
-                                <div className="micro-space dimmed text-small icon-warning-circle">
-                                    Disconnected</div>}
-                            <div className="space"/>
-                        </div>
-                    })}
+                    {Object.keys(statistics.nodeStatistics || {}).map(node =>
+                        <NodeBlock key={node} node={node} statistics={statistics} allNodes={allNodes}/>)}
                 </div>
             </div>
             <div className="column column-25 align-right health-map">
-                <OracleHealthMapView data={statistics}/>
+                <OracleHealthMapView data={statistics} contracts={contracts}/>
             </div>
         </div>
+    </div>
+})
+
+//One node's block has its own error boundary, so a record the page cannot draw never hides the other nodes
+const NodeBlock = withErrorBoundary(function NodeBlock({node, statistics, allNodes}) {
+    const stat = statistics.nodeStatistics[node]
+    const {connectionIssues, timeshift} = readNodeStatistics(stat, allNodes, node)
+    const issues = [...connectionIssues]
+    //check server time
+    if (Math.abs(timeshift) > 5000)
+        issues.push('Check server time')
+    issues.push(...readNodeFetchIssues(statistics, node))
+    return <div className="column column-33">
+        <h3 style={{marginBottom: '0.2em'}}>
+            {resolveNodeName(node).toUpperCase()} NODE
+            <ConnectionIssuesView issues={issues}/></h3>
+        {stat ?
+            <NodeStatisticsRecordView stat={stat} allNodes={allNodes} pubkey={node}/> :
+            <div className="micro-space dimmed text-small icon-warning-circle">
+                Disconnected</div>}
+        <div className="space"/>
     </div>
 })
 

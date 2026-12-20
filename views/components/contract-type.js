@@ -1,18 +1,8 @@
+import React from 'react'
+import {contractTypeTitle} from './contract-labels.mjs'
+
 export default function ContractType({type}) {
     return <span className="dimmed condensed">
-        {resolveTitle(type)}
+        {contractTypeTitle(type)}
     </span>
-}
-
-function resolveTitle(type) {
-    switch (type) {
-        case 'subscriptions':
-            return 'Subscriptions'
-        case 'dao':
-            return 'DAO'
-        case 'oracle_beam':
-            return 'BeamOracle'
-        default:
-            return 'PulseOracle'
-    }
 }

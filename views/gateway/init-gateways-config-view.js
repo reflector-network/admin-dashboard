@@ -1,15 +1,18 @@
 import React, {useCallback, useState} from 'react'
 import {CopyToClipboard} from '@stellar-expert/ui-framework'
 import GatewayListView from './gateway-list-ivew'
+import {challengeTexts, isSignableChallenge, readSetupChallenge} from './challenge-form.mjs'
 
 export default function InitGatewaysConfigView({forceSetup = false}) {
     const [setup, setSetup] = useState(forceSetup)
     const [gateways, setGateways] = useState([])
-    const [challenge, setChallenge] = useState(() => obtainTemporaryChallenge())
+    const [challenge, setChallenge] = useState(() => readSetupChallenge(localStorage))
 
     const loadConfig = useCallback(({gateways, challenge: newChallenge}) => {
         if (!newChallenge)
             return notify({type: 'error', message: 'No challenge provided'})
+        if (!isSignableChallenge(newChallenge))
+            return notify({type: 'error', message: challengeTexts.uploadRefused})
         /*if (challenge&&newChallenge!==challenge)
             notify({type: 'warning', message: 'Please note, the loaded '})*/
         setGateways(gateways)
@@ -40,7 +43,8 @@ export default function InitGatewaysConfigView({forceSetup = false}) {
 
     return <div>
         <h3>Initial gateways configuration</h3>
-        <GatewayListView gateways={gateways} challenge={challenge} updateGateways={setGateways} alwaysReveal loadConfig={loadConfig}/>
+        <GatewayListView gateways={gateways} challenge={challenge} updateGateways={setGateways} alwaysReveal loadConfig={loadConfig}
+                         firstSetup/>
         {gateways.length >= 1 && <div className="space">
             <hr className="flare"/>
             <a href="#" className="icon-download-circle" download="gateways.json" onClick={initiateDownload}>Download</a> or{' '}
@@ -48,15 +52,4 @@ export default function InitGatewaysConfigView({forceSetup = false}) {
             as <code>gateways.json</code> in the node home directory.
         </div>}
     </div>
-}
-
-function obtainTemporaryChallenge() {
-    let challenge = localStorage.getItem('tmp_challenge')
-    if (!challenge) {
-        const key = new Uint8Array(32)
-        globalThis.crypto.getRandomValues(key)
-        challenge = Buffer.from(key).toString('base64')
-        localStorage.setItem('tmp_challenge', challenge)
-    }
-    return challenge
 }
